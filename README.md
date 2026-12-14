@@ -18,7 +18,7 @@ Fitur utama:
 
 ## Persyaratan
 
-- Node.js 20 atau lebih baru
+- Node.js 20.6.0 atau lebih baru untuk menjalankan perintah dengan `--env-file`
 - Codex CLI
 - akses jaringan dari komputer ini ke router
 - service `api` atau `api-ssl` aktif di MikroTik
@@ -49,9 +49,12 @@ API port 8728 tidak mengenkripsi password maupun data. Gunakan hanya pada LAN ma
 ```bash
 git clone git@github.com:emmeril/codex-mikrotik.git
 cd codex-mikrotik
+node --version
 npm ci
 npm run build
-cp .env.example .env
+if [ ! -e .env ]; then
+  cp .env.example .env
+fi
 chmod 600 .env
 ```
 
@@ -59,23 +62,27 @@ Edit `.env`, minimal isi `MIKROTIK_HOST`, `MIKROTIK_USERNAME`, dan `MIKROTIK_PAS
 
 ## 3. Daftarkan ke Codex CLI
 
-Gunakan path absolut agar server tetap dapat dijalankan dari direktori mana pun:
+Jalankan dari direktori proyek. Simpan path absolut Node, `.env`, dan entrypoint agar Codex dapat menjalankan server dari direktori mana pun.
 
 ```bash
 PROJECT_DIR="$(pwd)"
-codex mcp add mikrotik -- \
-  node --env-file="$PROJECT_DIR/.env" \
-  "$PROJECT_DIR/dist/server.js"
+NODE_BIN="$(node -p 'process.execPath')"
+"$NODE_BIN" --env-file=/dev/null --version && \
+  codex mcp add mikrotik -- \
+    "$NODE_BIN" --env-file="$PROJECT_DIR/.env" \
+    "$PROJECT_DIR/dist/server.js"
 ```
 
-Pastikan MCP terdaftar:
+Periksa konfigurasi MCP yang tersimpan.
 
 ```bash
 codex mcp get mikrotik
 codex mcp list
 ```
 
-Mulai sesi Codex baru. Contoh permintaan:
+`get` menampilkan `enabled: true` dan `transport: stdio`. Di `list`, `Auth: Unsupported` adalah keluaran normal untuk server stdio ini. Kolom `Cwd` dan `Env` tampil sebagai `-` karena keduanya tidak disetel di Codex. Node memuat `.env` melalui argumennya.
+
+Mulai sesi `codex` baru dan jalankan `/mcp` untuk memastikan tool seperti `mikrotik_inspect` dan `mikrotik_guide` muncul. Setelah itu, coba permintaan baca berikut untuk menguji koneksi router.
 
 ```text
 Cek koneksi MikroTik dan tampilkan versi RouterOS.
