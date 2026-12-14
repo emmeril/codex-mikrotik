@@ -2,6 +2,8 @@
 
 This project connects an agent to real MikroTik routers. Read `docs/network-engineering.md` before changing diagnosis behavior. Shared runtime guidance and topic runbooks live in `src/network-engineer.ts`; Telegram and MCP must use the same guidance.
 
+Use the project skill [$codex-mikrotik](.agents/skills/codex-mikrotik/SKILL.md) for router diagnosis and changes to RouterOS tools, shared instructions, or write approvals. For any task in this repository, stay within the requested scope and ground claims about behavior in source code, test output, or fresh router evidence as appropriate.
+
 ## Evidence and RouterOS semantics
 
 - Verify router identity and RouterOS version before a new investigation. Read fresh data for live status; a user's observation stays attributed to the user until measured.
