@@ -38,7 +38,7 @@ function mockExport(content:string,failRead=false,id:string|undefined="*A"){
   if(command==="/export"){assert.equal(options.attributes?.file,base);assert.equal(options.attributes?.terse,"");assert.ok(!Object.hasOwn(options.attributes??{},"show-sensitive"));file=true;return [];}
   if(command==="/file/print"){assert.deepEqual(options.queries,["?name="+name]);return file?[{...(id===undefined?{}:{".id":id}),name,size:String(bytes.length),...(options.proplist?.includes("contents")?{contents:failRead?"short":bytes.toString(options.replyEncoding)}:{})}]:[];}
   if(command==="/file/read"){assert.equal(options.attributes?.file,name);if(failRead)throw new Error("secret error");const offset=Number(options.attributes?.offset),length=Number(options.attributes?.["chunk-size"]);return [{data:bytes.subarray(offset,offset+length).toString(options.replyEncoding)}];}
-  if(command==="/file/remove"){assert.equal(options.attributes?.[".id"],name);file=false;return [];}
+  if(command==="/file/remove"){assert.ok(id && options.attributes?.[".id"]===id || options.attributes?.numbers===name);file=false;return [];}
   throw new Error("unexpected command");
  };
  return {run,calls,exists:()=>file};
@@ -85,7 +85,7 @@ test("file cleanup can use exact generated name in numbers when .id name is unsu
   if(command==="/file/remove"){
    if(options.attributes?.[".id"])throw new Error("unsupported selector");
    assert.equal(options.attributes?.numbers,name);
-   return m.run(command,{...options,attributes:{".id":name}});
+   return m.run(command,options);
   }
   return m.run(command,options);
  });

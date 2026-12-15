@@ -11,7 +11,7 @@ Fitur utama:
 - query `/print` atau `/getall` untuk menu RouterOS lain
 - monitor rate link aktual, trafik RX/TX, dan ping terbatas tanpa mengubah konfigurasi
 - panduan diagnosis routing, VLAN, firewall, DHCP/DNS, Hotspot/PPPoE, VPN, queue dan Wi-Fi melalui `mikrotik_guide`
-- Export-First hybrid audit: konfigurasi statis .rsc melalui API native, lalu validasi API
+- API-first audit langsung; export RSC melalui API hanya fitur opsional
 - engine audit A–Z, analisis otomatisasi, peta dependency, topologi, perbandingan snapshot, dan validasi bukti
 - operasi tulis mati secara default, dibatasi ke aksi yang diizinkan, dan wajib melewati audit gate
 - path yang lazim berisi password, private key, atau secret diblokir secara default
@@ -35,10 +35,10 @@ Jalankan di terminal MikroTik sebagai administrator. Ganti subnet dengan alamat 
 
 Tool ping memerlukan policy RouterOS `test` selain `api,read`. Administrator dapat menambahkannya bila probe dibutuhkan. Policy `test` juga mencakup kemampuan lain di RouterOS; MCP tetap membatasi tool probe ke ping 1 sampai 10 paket. Jika izin ditolak, agent harus melaporkan keterbatasan itu. Lihat [policy user MikroTik](https://help.mikrotik.com/docs/spaces/ROS/pages/8978504/User).
 
-Untuk penggunaan baca-tulis, buat group terpisah dan aktifkan hanya saat dibutuhkan. Gate tulis juga menggunakan file export sementara. Contoh policy berikut menyertakan `ftp` untuk membuat file dan `test` untuk pembacaan bertahap. Periksa izin yang diperlukan pada versi RouterOS Anda. [Panduan mode Export-First](docs/export-first.md)
+Untuk penggunaan baca-tulis, buat group terpisah dan aktifkan hanya saat dibutuhkan. Gate tulis menggunakan API langsung tanpa file export. Contoh policy berikut hanya memerlukan API, read, write dan test; ftp hanya diperlukan bila sengaja mengaktifkan export file. Periksa izin yang diperlukan pada versi RouterOS Anda. [Panduan mode Export-First](docs/export-first.md)
 
 ```routeros
-/user group add name=codex-write policy=api,read,write,ftp,test
+/user group add name=codex-write policy=api,read,write,test
 /user set codex group=codex-write
 ```
 
@@ -58,7 +58,7 @@ fi
 chmod 600 .env
 ```
 
-Edit `.env` menggunakan akun API yang sudah ada. Cukup enam parameter berikut; audit export dan analyzer otomatis aktif. Tidak perlu fingerprint atau akun tambahan.
+Edit `.env` menggunakan akun API yang sudah ada. Cukup enam parameter berikut; audit API dan analyzer otomatis aktif. Tidak perlu fingerprint atau akun tambahan.
 
 ```dotenv
 MIKROTIK_HOST=192.168.88.1
@@ -69,7 +69,7 @@ MIKROTIK_TLS=false
 MIKROTIK_WRITE_ENABLED=true
 ```
 
-Gunakan `MIKROTIK_WRITE_ENABLED=false` bila hanya ingin audit. Export membuat dan membersihkan file sementara secara otomatis; akun API perlu izin yang sesuai. Generic sensitive read tetap nonaktif secara default. Untuk audit tanpa perubahan file sama sekali, set `MIKROTIK_EXPORT_API_TEMP_FILES=false` dan gunakan pembacaan API saja.
+Gunakan `MIKROTIK_WRITE_ENABLED=false` bila hanya ingin audit. Export file nonaktif secara default; audit dan perubahan tidak memerlukan file atau izin FTP untuk export. Generic sensitive read tetap nonaktif secara default.
 
 ## 3. Daftarkan ke Codex CLI
 
@@ -121,12 +121,12 @@ Tool yang tersedia:
 | `mikrotik_knowledge` | Indeks runbook lokal dan rujukan resmi | Aktif |
 | `mikrotik_validate_config` | Preflight perubahan berdasarkan data aktual | Aktif |
 | `mikrotik_audit_verify` | Verifikasi cakupan bukti audit | Aktif |
-| `mikrotik_export_config` | Capture root export melalui API dan parsing lokal | Aktif (file sementara) |
+| `mikrotik_export_config` | Capture root export melalui API dan parsing lokal | Opsional (nonaktif) |
 | `mikrotik_parse_rsc` | Parse file offline yang dikonfigurasi administrator | Lokal |
 | `mikrotik_config_context` | Inventaris menu export dan cakupan | Aktif |
 | `mikrotik_config_search` | Cari proyeksi konfigurasi dan hook per menu | Aktif |
 | `mikrotik_export_diff` | Bandingkan dua export router yang sama | Aktif |
-| `mikrotik_refresh_context` | Ambil export baru | Aktif (file sementara) |
+| `mikrotik_refresh_context` | Ambil export baru | Opsional (nonaktif) |
 | `mikrotik_audit_hybrid` | Gabungkan export dan audit API | Aktif |
 | `mikrotik_execute` | `add`, `set`, `remove`, `enable`, `disable`, `move`, `reset-counters` | Nonaktif |
 
@@ -208,11 +208,9 @@ Tes integrasi mencocokkan daftar tool di atas dengan discovery MCP dan menjalank
 
 Audit bukan sekadar membaca satu menu. AI harus mengumpulkan bukti dari seluruh domain yang berlaku, menelusuri otomatisasi dan dependency, lalu memvalidasi cakupan sebelum memberikan kesimpulan.
 
-### Alur audit
+### Alur audit API-first
 
-Export memakai koneksi RouterOS API yang sudah ada (tanpa SSH). Export dan pembuatan/penghapusan file `.rsc` sementara aktif secara default. Override lama yang bernilai false tetap dihormati. RouterOS 7.13+ membaca file bertahap; versi lama hanya dapat memakai contents inline yang dibuktikan lengkap.
-
-Untuk audit sistem, gunakan [Export-First](docs/export-first.md) terlebih dahulu. Setelah identitas router terverifikasi, coba sekali `mikrotik_export_config`, telusuri semua menu dan hook melalui `mikrotik_config_search`, kemudian gunakan `mikrotik_audit_hybrid` per domain dengan export_id yang sama. Jika export gagal, lanjutkan dengan API-only berikut; tidak perlu mengulang export atau menghentikan semua perubahan yang bukti targetnya cukup.
+Default v0.3.0 tidak membuat file export. Audit dan perubahan menggunakan API langsung. Export RSC hanyalah fitur opsional untuk permintaan export eksplisit; tidak diperlukan untuk optimasi, diagnosis atau penulisan. Untuk menggunakannya, aktifkan kedua flag export sesuai [panduan opsional](docs/export-first.md). Jangan panggil export berulang bila gagal.
 
 1. Mulai `mikrotik_full_audit` dengan `domain=system` untuk memverifikasi identitas dan versi router.
 2. Gunakan `audit_id` yang sama untuk setiap domain pada daftar coverage, termasuk interface, switching, addressing, routing, firewall, queues, Hotspot/PPP, VPN, IPv6, management, wireless, fitur tambahan dan automation.
@@ -250,4 +248,11 @@ npm run build
 
 Tinjau perubahan `.env.example` dan tambahkan pengaturan yang diperlukan secara manual; jangan menimpa `.env` produksi. Tutup sesi Codex CLI yang lama lalu buka sesi baru dengan `codex` agar tool terbaru dimuat. Tidak diperlukan layanan MCP HTTP atau PM2.
 
-Verifikasi discovery tool dan lakukan audit tanpa perubahan konfigurasi terlebih dahulu. Export API otomatis menggunakan file sementara; audit tanpa mutasi file menggunakan API-only dan dilaporkan parsial. Hapus variabel lama MIKROTIK_*_REVIEWED_AUTOMATION_*; tidak digunakan lagi. Hapus override MIKROTIK_EXPORT_ENABLED=false, MIKROTIK_EXPORT_API_TEMP_FILES=false dan MIKROTIK_AUDIT_SCRIPT_SOURCE_ENABLED=false bila ingin default otomatis. Pengujian CI tidak menggantikan validasi pada router produksi.
+Verifikasi versi build dan path MCP yang aktif:
+
+```bash
+node dist/server.js --version
+codex mcp get mikrotik
+```
+
+Versi yang diharapkan: `codex-mikrotik 0.3.0 api-first`. Path yang terdaftar harus menuju dist/server.js dari checkout ini. Tutup seluruh sesi Codex lama sebelum membuka sesi baru. Pada .env lama, ubah MIKROTIK_EXPORT_ENABLED dan MIKROTIK_EXPORT_API_TEMP_FILES menjadi false atau hapus keduanya. Tidak perlu export, FTP, PM2 atau SSH untuk audit dan perubahan normal.

@@ -1,8 +1,8 @@
 # Audit engine A–Z
 
-The nine API-oriented audit tools work in stdio and Telegram via the shared read and maintenance tool lists. Export/refresh use a temporary API file; configuration preflight uses fresh API evidence without a new file. They supplement, not replace, packet-path diagnostics and the official RouterOS documentation.
+The nine API-oriented audit tools work in stdio and Telegram via the shared read and maintenance tool lists. Optional export/refresh use a temporary API file; configuration preflight uses fresh API evidence without a new file. They supplement, not replace, packet-path diagnostics and the official RouterOS documentation.
 
-1. For systemic audits first follow [Export-First](export-first.md). For API-only evidence, call mikrotik_full_audit with domain=system. Retain audit_id and scan every domain listed in coverage (one domain per call). The script/scheduler aliases scan automation and can reuse the ID.
+1. For systemic audits use API-first: call mikrotik_full_audit with domain=system. Optional RSC export is only for an explicit export request and is not part of routine audit. Retain audit_id and scan every domain listed in coverage (one domain per call). The script/scheduler aliases scan automation and can reuse the ID.
 2. Call mikrotik_audit_verify, mikrotik_topology and mikrotik_dependency_map. Read missing evidence with approved bounded queries; do not invent results. Compare independent snapshots with mikrotik_config_diff (only common verified projections).
 3. Use mikrotik_knowledge for local runbooks and official manual links. It is not a live documentation crawler.
 4. For a clear user-directed Codex change, use mikrotik_execute with confirm=true; it automatically preflights and verifies. mikrotik_validate_config is an optional preview. A denial cannot be bypassed. Telegram retains its own chat confirmation.

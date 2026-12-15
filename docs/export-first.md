@@ -1,16 +1,17 @@
-# Export-First Hybrid Audit
+# Optional RSC Export (API-first is the default)
 
-Static root export is the first configuration evidence for systemic audits, root-cause analysis and change recommendations. API is still required for live routes, dynamic queues, sessions, link rates, counters, logs and packet-path verification. See the [official configuration management manual](https://manual.mikrotik.com/docs/getting-started/configuration-management/).
+Static root export is optional supplementary evidence, only for explicitly requested export. Routine audits, diagnosis and configuration changes use native API directly. API is still required for live routes, dynamic queues, sessions, link rates, counters, logs and packet-path verification. See the [official configuration management manual](https://manual.mikrotik.com/docs/getting-started/configuration-management/).
 
 ## Local setup (native RouterOS API only)
 
-Use the existing MIKROTIK_HOST, MIKROTIK_PORT, MIKROTIK_USERNAME and MIKROTIK_PASSWORD (prefer API SSL or a trusted management VPN). No SSH service, key or additional transport is needed. Native /export normally does not return the console text; this implementation creates a uniquely named temporary codex-audit-<uuid>.rsc file at the router root, reads it and removes only that exact generated filename after a unique-name lookup (no assumptions about hexadecimal file IDs). It changes router file storage, not network configuration, and is enabled by default. Explicit no-file requests must use API-only audit. The account needs API/read and sufficient file/export permissions (depending on version, write/ftp/test may be necessary); do not grant sensitive or admin permissions merely to complete an audit. Do not expose API ports publicly.
+Use the existing MIKROTIK_HOST, MIKROTIK_PORT, MIKROTIK_USERNAME and MIKROTIK_PASSWORD (prefer API SSL or a trusted management VPN). No SSH service, key or additional transport is needed. Native /export normally does not return the console text; this implementation creates a uniquely named temporary codex-audit-<uuid>.rsc file at the router root, reads it and removes only the exact generated file after a unique-name lookup, using the returned opaque ID or exact filename fallback. It changes router file storage, not network configuration, and is disabled by default. Explicit no-file requests must use API-only audit. The account needs API/read and sufficient file/export permissions (depending on version, write/ftp/test may be necessary); do not grant sensitive or admin permissions merely to complete an audit. Do not expose API ports publicly.
 
 ```dotenv
-MIKROTIK_WRITE_ENABLED=true
+MIKROTIK_EXPORT_ENABLED=true
+MIKROTIK_EXPORT_API_TEMP_FILES=true
 ```
 
-Export, file lifecycle and dedicated source analysis default to true. Old explicit false overrides remain respected; remove them to restore defaults. Generic sensitive read defaults to false.
+Export and file lifecycle default to false. Dedicated source analysis defaults to true. Both export flags must be explicitly true for optional export. Generic sensitive read defaults to false.
 
 Restart MCP. Old SSH environment settings are no longer used. RouterOS 6 requests terse and hide-sensitive; 7 requests terse with sensitive fields omitted by default. Native API export flag behavior varies on old versions; verify live. RouterOS 7.13+ uses bounded /file/read chunks; older releases use /file/print contents with exact byte-size verification. Old inline size limits can prevent full export; report partial audit, never silently truncate, run scripts, or use SSH fallback. Identity/version are checked before and after. If cleanup fails, the error names only the generated file for administrator inspection. A service crash or disconnect can leave an orphan temporary file; no blanket file deletion. Respect requests that prohibit temporary files.
 

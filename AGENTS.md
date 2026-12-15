@@ -18,7 +18,7 @@ Use the project skill [$codex-mikrotik](.agents/skills/codex-mikrotik/SKILL.md) 
 - For a full audit, root-cause diagnosis, optimization or configuration recommendation, follow the mandatory A–Z workflow in the project skill and runtime guides `full_audit` and `automation`. A narrowly requested measurement is not a full audit.
 - Inventory every applicable RouterOS subsystem and trace automation before recommending changes: scheduler inline events and named scripts, nested scripts, Netwatch, DHCP/PPP/Hotspot/VRRP hooks, dynamic objects and known external controllers. Compare configured intent with fresh runtime evidence; do not infer script behavior from a name or run count.
 - Track coverage and dependencies; report blocked, truncated, unsupported, not applicable and verified areas separately. Never claim full coverage or final root cause with material gaps. Read script bodies only via authorized, safe access or administrator-sanitized snippets; never execute them or bypass sensitive-read protection.
-- Keep audits free of network configuration changes; temporary export files are enabled by default. Check whether automation will overwrite a proposed change, and verify after its normal cycle when observable.
+- Keep audits free of network configuration changes and file mutations by default. Check whether automation will overwrite a proposed change, and verify after its normal cycle when observable.
 
 ## Implementation and operations
 
@@ -32,4 +32,4 @@ Use the project skill [$codex-mikrotik](.agents/skills/codex-mikrotik/SKILL.md) 
 
 - Use the programmatic audit tools in `src/audit.ts` for catalog evidence, automation and preflight. Do not bypass validation to make a change pass. See `docs/audit-engine.md` for limits and automatic automation warnings.
 
-- Use Export-First hybrid audit for systemic diagnosis. Read `docs/export-first.md`; no raw RSC in model context, no import/execution. Attempt native API export once for systemic context; on failure continue with API evidence and disclose partial coverage. Fresh API target preflight is mandatory for writes; no repeated export requirement.
+- Use API-first audit. Do not call file export tools for routine diagnosis or writes. RSC export is optional for explicit export requests only. Live API target validation and material dependencies are required.

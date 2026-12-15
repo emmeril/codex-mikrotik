@@ -84,10 +84,13 @@ export async function readTemporaryExport(run:ExportCommand,version:string,base:
     try{
       const file=await findFile(cleanupRun,name);
       if(file){
-        // API accepts an exact name for named objects; do not assume file IDs have a hex format or persist across connections.
-        try{await cleanupRun("/file/remove",{...bounded,attributes:{".id":name}});}
-        catch{
-          if(await findFile(cleanupRun,name))await cleanupRun("/file/remove",{...bounded,attributes:{numbers:name}});
+        // Use the actual opaque selector from the exact-name query, never synthesize a numeric ID.
+        const id=file[".id"];
+        if(id && !/[\x00-\x1f\x7f,]/.test(id) && id.length<=512){
+          try{await cleanupRun("/file/remove",{...bounded,attributes:{".id":id}});}catch{}
+        }
+        if(await findFile(cleanupRun,name)){
+          try{await cleanupRun("/file/remove",{...bounded,attributes:{numbers:name}});}catch{}
         }
         if(await findFile(cleanupRun,name))throw new Error("Export file still exists");
       }
@@ -120,7 +123,7 @@ const same=(a:Identity,b:Identity)=>a.name===b.name&&a.version===b.version&&a.bo
 const versionCore=(v:string)=>v.match(/^[67]\.[0-9]+(?:\.[0-9]+)?[a-z0-9]*/i)?.[0];
 let collecting=false;
 export async function captureExport(config=loadConfig()){
-  if(!booleanValue("MIKROTIK_EXPORT_ENABLED",true)||!booleanValue("MIKROTIK_EXPORT_API_TEMP_FILES",true))throw new Error("API export explicitly disabled; use API-only audit or remove the disabling override");
+  if(!booleanValue("MIKROTIK_EXPORT_ENABLED",false)||!booleanValue("MIKROTIK_EXPORT_API_TEMP_FILES",false))throw new Error("Optional file export disabled; continue directly with native API audit. No export needed for writes.");
   if(collecting)throw new Error("Another export is running; retry after completion");
   collecting=true;
   try{
@@ -212,7 +215,7 @@ export async function validateHybridChange(command:string,attributes:Record<stri
   const matches=!!cached?.router&&"router" in api&&!!api.router&&cached.router.name===api.router.name&&cached.router.version===api.router.version&&cached.router.board===api.router.board;
   const exportStatus=matches&&cached?cached.parsed.status:"UNAVAILABLE";
   const warnings=[...api.warnings,...(matches&&cached?exportAutomationWarnings(cached.parsed,menu):[])];
-  if(exportStatus!=="PARSED")warnings.push("Full export unavailable or partial; proceeding only on fresh validated API target evidence. Do not claim a complete audit.");
+  if(exportStatus!=="PARSED")warnings.push("API-only target validation; optional export is not required. Report any material evidence gaps.");
   else warnings.push("Export context is from the current session; fresh API evidence takes precedence.");
   return {...api,warnings,export_status:exportStatus,
     note:"Live API preflight; export is supplementary context, not a global write prerequisite. Explicit user scope, target validation and read-back remain required. Non-atomic."};

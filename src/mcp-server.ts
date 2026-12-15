@@ -20,7 +20,7 @@ const attributesSchema = z
 export function createMikrotikMcpServer(): McpServer {
   const server = new McpServer({
     name: "codex-mikrotik",
-    version: "0.2.0",
+    version: "0.3.0",
   }, { instructions: NETWORK_ENGINEER_INSTRUCTIONS });
 
   const auditAnnotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true };
@@ -29,7 +29,7 @@ export function createMikrotikMcpServer(): McpServer {
   const rowLimit = z.number().int().min(1).max(1000).default(128);
   for(const name of ["mikrotik_export_config","mikrotik_refresh_context"] as const){
     server.registerTool(name,{
-      description:"Capture fresh root RouterOS terse export via fixed native API temporary file lifecycle; parse locally and return only safe inventory, never raw RSC. Temporary file lifecycle is enabled by default; no SSH. Respect explicit no-file requests.",
+      description:"Capture fresh root RouterOS terse export via fixed native API temporary file lifecycle; parse locally and return only safe inventory, never raw RSC. Optional export only when the user explicitly requests an RSC file audit and both export flags are enabled. Never call for routine audits or changes.",
       inputSchema:{},annotations:{...auditAnnotations,readOnlyHint:false},
     },async ()=>toolResult(()=>refreshExport()));
   }
@@ -91,7 +91,7 @@ export function createMikrotikMcpServer(): McpServer {
   },async ({query})=>toolResult(()=>knowledge(query)));
   server.registerTool("mikrotik_validate_config",{
     description:"Fresh preflight of exact proposed command, target and automation; uses fresh API reads; available export context is supplementary. Does not change network configuration. Optional for preview; execution automatically preflights. No manual fingerprints.",
-    inputSchema:{command:z.string().min(3).max(200),attributes:attributesSchema},annotations:{...auditAnnotations,readOnlyHint:false},
+    inputSchema:{command:z.string().min(3).max(200),attributes:attributesSchema},annotations:auditAnnotations,
   },async ({command,attributes})=>toolResult(()=>validateHybridChange(command,attributes)));
 
   const interfacesSchema = z.array(z.string().min(1).max(100)).min(1).max(16)
@@ -191,7 +191,7 @@ export function createMikrotikMcpServer(): McpServer {
     {
       title: "Change RouterOS configuration",
       description:
-        "Run an allowlisted RouterOS write command. Disabled unless MIKROTIK_WRITE_ENABLED=true. For a clear user-directed change, set confirm=true without asking for repeated approval. Automatically performs fresh API target/dependency and automation checks, then read-back. Export failure does not block an otherwise verified target. Never use for inspection-only requests.",
+        "Run an allowlisted RouterOS write command. Disabled unless MIKROTIK_WRITE_ENABLED=true. For a clear user-directed change, set confirm=true without asking for repeated approval. Automatically performs fresh API target/dependency and automation checks, then read-back. No export or file cleanup is performed by this tool. Never use for inspection-only requests.",
       inputSchema: {
         command: z.string().min(3).max(200),
         attributes: attributesSchema,

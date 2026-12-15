@@ -120,7 +120,7 @@ test("stdio export, hybrid audit and confirmed address creation work through nat
             result = [`=data=${file.contents}`];
             break;
           case "/file/remove":
-            assert.ok(file && words.includes(`=.id=${file.name}`));
+            assert.ok(file && words.includes("=.id=opaque-file-id"));
             file = undefined;
             removedFiles++;
             break;
@@ -153,6 +153,7 @@ test("stdio export, hybrid audit and confirmed address creation work through nat
     env: {
       MIKROTIK_HOST: "127.0.0.1", MIKROTIK_PORT: String(endpoint.port), MIKROTIK_USERNAME: "mock", MIKROTIK_PASSWORD: "mock",
       MIKROTIK_MAX_ROWS: "2", MIKROTIK_WRITE_ENABLED: "true", MIKROTIK_EXPORT_LOCAL_RSC: localRsc,
+      MIKROTIK_EXPORT_ENABLED:"true", MIKROTIK_EXPORT_API_TEMP_FILES:"true",
     },
   }));
   const call = async (name: string, args: Record<string, unknown> = {}) => {
@@ -207,4 +208,43 @@ test("stdio export, hybrid audit and confirmed address creation work through nat
   assert.deepEqual(diff.changed, [{ menu: "/ip/address", before_count: 0, after_count: 1 }]);
   assert.equal(removedFiles, 2);
   assert.equal(file, undefined);
+});
+
+test("API-first enables exact DHCP client even when export is disabled; no file command is sent",async(context)=>{
+  let enabled=false;
+  const calls:string[]=[];
+  const sockets=new Set<import("node:net").Socket>();
+  const router=createServer(async socket=>{
+    sockets.add(socket);socket.on("close",()=>sockets.delete(socket));
+    const reader=new SentenceReader(socket);
+    const send=(...words:string[])=>socket.write(encodeSentence(words));
+    try{
+      await reader.readSentence();send("!done");
+      while(true){
+        const sentence=await reader.readSentence().catch(()=>null);if(!sentence)break;
+        const [command,...words]=sentence;calls.push(command??"");
+        if(command==="/system/identity/print")send("!re","=name=Monse-fixture");
+        else if(command==="/system/resource/print")send("!re","=version=7.25.3","=board-name=fixture");
+        else if(command==="/ip/dhcp-client/print")send("!re","=.id=*4","=interface=ether4","=disabled="+String(!enabled),"=script=/ip route set *2 disabled=no","=status="+(enabled?"bound":"stopped"));
+        else if(command==="/ip/dhcp-client/enable"&&words.includes("=.id=*4"))enabled=true;
+        else if(command==="/export"||command?.startsWith("/file/"))send("!trap","=message=file operations forbidden");
+        send("!done");
+      }
+    }catch{socket.destroy();}
+  });
+  await new Promise<void>(resolve=>router.listen(0,"127.0.0.1",resolve));
+  const endpoint=router.address();assert.ok(endpoint&&typeof endpoint!=="string");
+  const client=new Client({name:"api-only-regression",version:"1"});
+  context.after(async()=>{await client.close();for(const s of sockets)s.destroy();await new Promise<void>(resolve=>router.close(()=>resolve()));});
+  await client.connect(new StdioClientTransport({command:process.execPath,args:["--import","tsx","src/server.ts"],env:{
+    MIKROTIK_HOST:"127.0.0.1",MIKROTIK_PORT:String(endpoint.port),MIKROTIK_USERNAME:"mock",MIKROTIK_PASSWORD:"mock",
+    MIKROTIK_WRITE_ENABLED:"true",MIKROTIK_EXPORT_ENABLED:"false",MIKROTIK_EXPORT_API_TEMP_FILES:"false",
+  }}));
+  assert.equal(client.getServerVersion()?.version,"0.3.0");
+  const denied=await client.callTool({name:"mikrotik_export_config",arguments:{}});assert.equal(denied.isError,true);
+  const result=await client.callTool({name:"mikrotik_execute",arguments:{command:"/ip/dhcp-client/enable",attributes:{".id":"*4"},confirm:true}});
+  assert.equal(result.isError??false,false,JSON.stringify(result.content));
+  assert.equal(enabled,true);
+  assert.equal(JSON.parse((result.content as Array<{text:string}>)[0]!.text).verification.status,"OBSERVED_STATE");
+  assert.ok(!calls.some(c=>c==="/export"||c.startsWith("/file/")));
 });
