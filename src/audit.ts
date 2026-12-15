@@ -97,7 +97,7 @@ export function automationSourceView(source:string,focus:string[]=[]){
   const safe=view.split(/\r?\n/).map((line,i)=>secretWord.test(rawLines[i]??"")?(redactions++,"[sensitive operation withheld]"):line).join("\n");
   return {source:safe,redactions,mode:"REDACTED_LEXICAL_VIEW"};
 }
-type SourceInput={menu:string;selector_field:".id"|"name"|"interface"|"host";selector?:string;field?:string;focus?:string[];offset?:number;raw?:boolean};
+type SourceInput={menu:string;selector_field:".id"|"name"|"interface"|"host";selector?:string|undefined;field?:string|undefined;focus?:string[]|undefined;offset?:number|undefined;raw?:boolean|undefined};
 export async function readAutomationSource(input:SourceInput,config=loadConfig(),reader?: (menu:string,fields:string[],query:string)=>Promise<RouterOsRecord[]>){
   if(!sourceAllowed())throw new Error("Automation source analyzer explicitly disabled");
   const spec=hooks.find(s=>s.menu===input.menu);
