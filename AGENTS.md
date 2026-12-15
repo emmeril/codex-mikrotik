@@ -29,3 +29,5 @@ Use the project skill [$codex-mikrotik](.agents/skills/codex-mikrotik/SKILL.md) 
 - Use short comments only for non-obvious constraints. UI-only skills apply when a task actually touches UI. Do not add a dashboard or other interface merely to document backend work.
 - Run typecheck, tests and build on Node 20 or newer. Use protocol/mock-router tests for diagnosis and permission behavior, plus MCP integration tests for discovery and validation. Live verification must read only unless the user explicitly requests writes.
 - Report what was tested and any remaining uncertainty. Building `dist` does not update an already-running MCP or Telegram process; state whether activation happened.
+
+- Use the programmatic audit tools in `src/audit.ts` for catalog evidence, automation and preflight. Never weaken the shared write gate to make a preview pass. See `docs/audit-engine.md` for limits and local review policy.

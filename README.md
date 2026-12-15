@@ -286,3 +286,7 @@ Server memakai stdio untuk MCP. Jangan menulis log biasa ke stdout karena dapat 
 - Transport stdio tidak membuka port lokal. Transport HTTP opsional membuka listener loopback sesuai konfigurasinya.
 - API lama memakai MD5 challenge hanya untuk kompatibilitas. Keamanan transport tetap bergantung pada LAN/VPN atau API SSL.
 - Kompatibilitas login diuji otomatis dengan server tiruan. Uji terhadap perangkat fisik tetap diperlukan karena konfigurasi service, policy, dan TLS berbeda per router.
+
+## Audit engine A–Z
+
+See [audit engine](docs/audit-engine.md) for the nine read-only tools, bounded evidence collection, local-only automation source review and mandatory write gate. Existing write approvals remain required. Upgrade may block writes until automation access/review and target evidence are complete; do not disable protections.

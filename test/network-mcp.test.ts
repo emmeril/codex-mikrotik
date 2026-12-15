@@ -49,6 +49,8 @@ test("MCP clients discover diagnosis tools, instructions and offline runbooks wi
   }
   const resource = await client.readResource({ uri: "mikrotik://knowledge/network-engineering" });
   assert.match(String(resource.contents[0]?.text), /bukan internet sehat/);
+  const offline = await client.callTool({ name: "mikrotik_knowledge", arguments: { query: "scheduler" } });
+  assert.ok(!offline.isError);
   const invalid = await client.callTool({ name: "mikrotik_ping", arguments: { address: "192.0.2.1", count: 100 } });
   assert.equal(invalid.isError, true);
 });

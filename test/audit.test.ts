@@ -1,0 +1,49 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { analyzeSource, scanAutomation, auditDomain, verifyAudit, snapshotTopology, diffSnapshots, validateConfigChange, knowledge } from "../src/audit.js";
+import type { RouterOsConfig } from "../src/config.js";
+import type { RouterOsRecord } from "../src/client.js";
+
+const config:RouterOsConfig={host:"fixture",port:8728,username:"test",password:"never-output",tls:false,tlsRejectUnauthorized:true,connectTimeoutMs:500,commandTimeoutMs:500,maxRows:64,writeEnabled:true,sensitiveReadEnabled:false};
+const identityRows:Record<string,RouterOsRecord[]>={"/system/identity":[{name:"fixture"}],"/system/resource":[{version:"7.25",uptime:"1d","board-name":"fixture"}]};
+const read=(data:Record<string,RouterOsRecord[]>={})=>async(menu:string,fields:string[]) => (data[menu]??identityRows[menu]??[]).map(r=>Object.fromEntries(Object.entries(r).filter(([k])=>fields.includes(k))));
+test("source hints detect queue and nested script without leaking literal or secret",()=>{
+  const result=analyzeSource('/queue simple set *1 max-limit=5M/5M; /system script run child; :local password "secret-literal"',['child']);
+  assert.deepEqual(result.possible_writes,[{menu:"/queue/simple",action:"set"}]);
+  assert.deepEqual(result.possible_script_references,["child"]);
+  assert.equal(result.semantic_status,"PARTIAL");
+  assert.ok(!JSON.stringify(result).includes("secret-literal"));
+});
+test("automation source disabled, incomplete or nonempty is never silently verified",async()=>{
+  const fixture=read({"/system/scheduler":[{name:"queue-job",disabled:"false","on-event":"/queue/simple/set *1 password=private-token"}]});
+  const blocked=await scanAutomation(fixture,64,7,false);
+  assert.equal(blocked.source_inventory_complete,false);
+  assert.equal(blocked.unresolved,true);
+  const observed=await scanAutomation(fixture,64,7,true);
+  assert.equal(observed.source_inventory_complete,true);
+  assert.equal(observed.unresolved,true);
+  assert.ok(observed.possible_write_menus.includes("/queue/simple"));
+  assert.ok(!JSON.stringify(observed).includes("private-token"));
+  const capped=await scanAutomation(fixture,1,7,true);
+  assert.equal(capped.source_inventory_complete,false);
+});
+test("server-generated snapshot tracks actual coverage and diff",async()=>{
+  const first=await auditDomain("interfaces",undefined,config,read());
+  const second=await auditDomain("switching",first.audit_id,config,read({"/interface/bridge/port":[{interface:"ether2",bridge:"bridge"}]}));
+  assert.equal(second.audit_id,first.audit_id);
+  assert.equal(verifyAudit(first.audit_id,config).full_system_verified,false);
+  assert.ok(snapshotTopology(first.audit_id,config).edges.some(e=>e.from==="ether2"&&e.to==="bridge"));
+  const third=await auditDomain("switching",undefined,config,read());
+  assert.ok(diffSnapshots(first.audit_id,third.audit_id,config).changes.some(e=>e.menu==="/interface/bridge/port"));
+  assert.throws(()=>verifyAudit(first.audit_id,{...config,host:"other"}),/expired|changed/);
+});
+test("write preflight denies unknown, dynamic, missing evidence and unreviewed automation",async()=>{
+  assert.equal((await validateConfigChange("/system/scheduler/set",{},config,read())).allowed,false);
+  const r=await validateConfigChange("/queue/simple/set",{".id":"*1",queue:"does-not-exist"},config,read({"/queue/simple":[{".id":"*1",dynamic:"true"}]}));
+  assert.equal(r.allowed,false);
+  assert.ok(r.reasons.some(x=>x.includes("Dynamic")));
+  assert.ok(r.reasons.some(x=>x.includes("Queue type")));
+  const blocked=await validateConfigChange("/queue/simple/set",{".id":"*1"},config,async(menu,fields)=>{if(menu==="/ip/firewall/filter")throw new Error("denied");return read()(menu,fields);});
+  assert.ok(blocked.reasons.some(x=>x.includes("/ip/firewall/filter")));
+});
+test("knowledge is an offline reference index",()=>{assert.ok(knowledge("scheduler").matches.length);assert.match(knowledge("scheduler").official_manual,/manual.mikrotik.com/);});

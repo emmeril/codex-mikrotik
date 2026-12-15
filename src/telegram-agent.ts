@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as z from "zod/v4";
 import { runWriteCommand, validateWriteOperation } from "./tools.js";
+import { requireAuditForWrite } from "./audit.js";
 import { NETWORK_ENGINEER_INSTRUCTIONS, READ_ONLY_TOOL_NAMES } from "./network-engineer.js";
 
 export type RouterOsScalar = string | number | boolean;
@@ -372,6 +373,7 @@ export class CodexTelegramAgent implements TelegramAgentService {
       }));
       for (const operation of operations) {
         validateWriteOperation(operation.command, operation.attributes);
+        await requireAuditForWrite(operation.command, operation.attributes);
       }
       pendingChanges.push(this.#pending.create(chatId, userId, change.summary, operations));
     }

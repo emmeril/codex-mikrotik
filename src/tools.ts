@@ -1,3 +1,4 @@
+import { requireAuditForWrite } from "./audit.js";
 import { RouterOsClient, type CommandOptions } from "./client.js";
 import { loadConfig, type RouterOsConfig } from "./config.js";
 
@@ -100,6 +101,7 @@ export async function runWriteCommand(
     );
   }
   validateWriteOperation(command, attributes);
+  await requireAuditForWrite(command, attributes, config);
   return withClient(
     async (client) => {
       const rows = await client.command(command, { attributes, limit: 20 });

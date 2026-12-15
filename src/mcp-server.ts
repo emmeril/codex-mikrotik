@@ -1,3 +1,4 @@
+import { auditDomain, AUDIT_DOMAIN_NAMES, verifyAudit, snapshotTopology, dependencyMap, diffSnapshots, knowledge, validateConfigChange, requireAuditForWrite } from "./audit.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod/v4";
 import { monitorEthernet, monitorTraffic, pingRouter } from "./diagnostics.js";
@@ -28,6 +29,46 @@ export function createMikrotikMcpServer(
     name: "codex-mikrotik",
     version: "0.2.0",
   }, { instructions: NETWORK_ENGINEER_INSTRUCTIONS });
+
+  const auditAnnotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true };
+  const auditId = z.string().uuid();
+  server.registerTool("mikrotik_full_audit", {
+    title: "Collect one bounded A-Z audit domain",
+    description: "Start with domain=system then use the returned audit_id for every domain in coverage. Reads actual fixed-projection RouterOS menus; no writes. A full audit requires all applicable domains and additional evidence for gaps.",
+    inputSchema: { domain: z.enum(AUDIT_DOMAIN_NAMES as [string, ...string[]]).default("system"), audit_id: auditId.optional() },
+    annotations: auditAnnotations,
+  }, async ({domain,audit_id})=>toolResult(()=>auditDomain(domain,audit_id)));
+  for (const name of ["mikrotik_script_audit","mikrotik_scheduler_audit"] as const) {
+    server.registerTool(name,{
+      title:"Collect automation and script dependencies",
+      description:"Read scheduler, scripts and event hooks via fixed projections. Source opt-in is local only; return structural hints, not raw source. Both names collect the same automation domain.",
+      inputSchema:{audit_id:auditId.optional()},annotations:auditAnnotations,
+    },async ({audit_id})=>toolResult(()=>auditDomain("automation",audit_id)));
+  }
+  server.registerTool("mikrotik_audit_verify",{
+    description:"Check server-generated evidence ledger for a fresh audit_id; not a guarantee of full system knowledge.",
+    inputSchema:{audit_id:auditId},annotations:auditAnnotations,
+  },async ({audit_id})=>toolResult(()=>verifyAudit(audit_id)));
+  server.registerTool("mikrotik_topology",{
+    description:"Build observed topology references from audit snapshot; missing coverage remains visible.",
+    inputSchema:{audit_id:auditId},annotations:auditAnnotations,
+  },async ({audit_id})=>toolResult(()=>snapshotTopology(audit_id)));
+  server.registerTool("mikrotik_dependency_map",{
+    description:"Map configuration references and automation hints from server-generated audit snapshot.",
+    inputSchema:{audit_id:auditId},annotations:auditAnnotations,
+  },async ({audit_id})=>toolResult(()=>dependencyMap(audit_id)));
+  server.registerTool("mikrotik_config_diff",{
+    description:"Compare two fresh audit snapshots for the same router; only verified common projections are compared.",
+    inputSchema:{before:auditId,after:auditId},annotations:auditAnnotations,
+  },async ({before,after})=>toolResult(()=>diffSnapshots(before,after)));
+  server.registerTool("mikrotik_knowledge",{
+    description:"Search local runbooks and official RouterOS manual references; not live web search.",
+    inputSchema:{query:z.string().min(1).max(200)},annotations:{...auditAnnotations,openWorldHint:false},
+  },async ({query})=>toolResult(()=>knowledge(query)));
+  server.registerTool("mikrotik_validate_config",{
+    description:"Fresh read-only preflight of exact proposed command, target and automation. Blocked results cannot authorize writes; separate human approval still required.",
+    inputSchema:{command:z.string().min(3).max(200),attributes:attributesSchema},annotations:auditAnnotations,
+  },async ({command,attributes})=>toolResult(()=>validateConfigChange(command,attributes)));
 
   const interfacesSchema = z.array(z.string().min(1).max(100)).min(1).max(16)
     .describe("Exact interface names discovered from the router, for example ISP-1. No all or comma-separated selectors.");
@@ -139,8 +180,9 @@ export function createMikrotikMcpServer(
           idempotentHint: false, openWorldHint: false,
         },
       },
-      async ({ command, attributes }) => toolResult(() => {
+      async ({ command, attributes }) => toolResult(async () => {
         validateHttpWrite(command, attributes, config);
+        await requireAuditForWrite(command, attributes);
         return {
           status: "awaiting_local_administrator",
           ...approvals.create(principalForToken(config.bearerToken), command, attributes),

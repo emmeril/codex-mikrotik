@@ -41,3 +41,7 @@ Ikuti [AGENTS.md](../../../AGENTS.md). Gunakan [panduan diagnosis](../../../docs
 
 - Telusuri perilaku dari entry point sampai implementasi dan tes yang relevan. Untuk klaim tentang tool, periksa skema di [src/mcp-server.ts](../../../src/mcp-server.ts) dan implementasinya. Untuk perubahan panduan runtime, gunakan sumber bersama di [src/network-engineer.ts](../../../src/network-engineer.ts) agar MCP dan Telegram memakai panduan yang sama.
 - Pertahankan validasi input, batas diagnostik, dan mekanisme persetujuan yang berlaku. Verifikasi dengan tes relevan serta typecheck, test, dan build pada Node 20 atau lebih baru sesuai aturan repo. Laporkan pemeriksaan yang benar-benar dijalankan dan status aktivasi. Aktivasi layanan produksi memerlukan permintaan pengguna.
+
+## Engine audit
+
+Ikuti [panduan engine audit](../../../docs/audit-engine.md). Gunakan `mikrotik_full_audit` per domain dengan audit_id yang sama, `mikrotik_script_audit`/`mikrotik_scheduler_audit`, `mikrotik_audit_verify`, `mikrotik_dependency_map` dan bukti tambahan untuk celah. `mikrotik_knowledge` memberi indeks rujukan, bukan dokumentasi live. Untuk perubahan panggil `mikrotik_validate_config`; gate server memeriksa ulang sebelum tulis. Dilarang bypass gate atau menganggap ringkasan leksikal membuktikan semantik script.
