@@ -14,6 +14,7 @@ export type RouterOsScalar = string | number | boolean;
 export interface ChangeOperation {
   command: string;
   attributes: Record<string, RouterOsScalar>;
+  evidenceFingerprint?: string;
 }
 
 export interface PendingChangePlan {
@@ -367,13 +368,15 @@ export class CodexTelegramAgent implements TelegramAgentService {
     }
 
     for (const change of parsed.changes) {
-      const operations = change.operations.map((operation) => ({
+      if(change.operations.length!==1) return { text: parsed.message + "\n\nAudit gate: setiap preview harus berisi satu operasi; minta preview ulang secara bertahap.", pendingChanges: [] };
+      const operations: ChangeOperation[] = change.operations.map((operation) => ({
         command: operation.command,
         attributes: attributesFromPairs(operation.attributes),
       }));
       for (const operation of operations) {
         validateWriteOperation(operation.command, operation.attributes);
-        await requireAuditForWrite(operation.command, operation.attributes);
+        try { operation.evidenceFingerprint = await requireAuditForWrite(operation.command, operation.attributes); }
+        catch(error){return {text:parsed.message+"\n\n"+(error instanceof Error?error.message:"Audit gate blocked change"),pendingChanges:[]};}
       }
       pendingChanges.push(this.#pending.create(chatId, userId, change.summary, operations));
     }
@@ -388,7 +391,8 @@ export class CodexTelegramAgent implements TelegramAgentService {
     const results: unknown[] = [];
     for (const operation of lookup.plan.operations) {
       try {
-        results.push(await runWriteCommand(operation.command, operation.attributes));
+        if(!operation.evidenceFingerprint)throw new Error("Preview has no audit evidence; prepare again");
+        results.push(await runWriteCommand(operation.command, operation.attributes, operation.evidenceFingerprint));
       } catch (error) {
         return {
           ok: false,

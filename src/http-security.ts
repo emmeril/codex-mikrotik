@@ -133,6 +133,7 @@ export interface ChangePreview {
   command: string;
   attributes: Attributes;
   fingerprint: string;
+  evidenceFingerprint?: string;
   expiresAt: number;
   approved: boolean;
 }
@@ -149,16 +150,16 @@ export class HttpApprovalStore {
     private readonly now: () => number = Date.now,
   ) {}
 
-  create(principal: string, command: string, attributes: Attributes): ChangePreview {
+  create(principal: string, command: string, attributes: Attributes, evidenceFingerprint?: string): ChangePreview {
     this.cleanup();
     if (this.pending.size >= 100) throw new Error("Too many pending changes");
     const canonical = Object.fromEntries(Object.entries(attributes).sort(([a], [b]) => a.localeCompare(b)));
     const fingerprint = createHash("sha256")
-      .update(JSON.stringify({ command, attributes: canonical }))
+      .update(JSON.stringify({ command, attributes: canonical, evidenceFingerprint }))
       .digest("hex");
     const change: PendingChange = {
       id: randomUUID(), principal, command, attributes: canonical,
-      fingerprint, expiresAt: this.now() + this.ttlMs, approved: false,
+      fingerprint, ...(evidenceFingerprint ? { evidenceFingerprint } : {}), expiresAt: this.now() + this.ttlMs, approved: false,
     };
     this.pending.set(change.id, change);
     return this.publicView(change);
@@ -191,7 +192,7 @@ export class HttpApprovalStore {
   private publicView(change: PendingChange): ChangePreview {
     return {
       id: change.id, command: change.command, attributes: { ...change.attributes },
-      fingerprint: change.fingerprint, expiresAt: change.expiresAt,
+      fingerprint: change.fingerprint, ...(change.evidenceFingerprint ? { evidenceFingerprint: change.evidenceFingerprint } : {}), expiresAt: change.expiresAt,
       approved: change.approved,
     };
   }

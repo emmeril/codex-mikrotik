@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { analyzeSource, scanAutomation, auditDomain, verifyAudit, snapshotTopology, diffSnapshots, validateConfigChange, knowledge } from "../src/audit.js";
+import { analyzeSource, scanAutomation, auditDomain, verifyAudit, snapshotTopology, diffSnapshots, validateConfigChange, knowledge, verifyAppliedChange } from "../src/audit.js";
 import type { RouterOsConfig } from "../src/config.js";
 import type { RouterOsRecord } from "../src/client.js";
 
@@ -47,3 +47,10 @@ test("write preflight denies unknown, dynamic, missing evidence and unreviewed a
   assert.ok(blocked.reasons.some(x=>x.includes("/ip/firewall/filter")));
 });
 test("knowledge is an offline reference index",()=>{assert.ok(knowledge("scheduler").matches.length);assert.match(knowledge("scheduler").official_manual,/manual.mikrotik.com/);});
+
+test("post-write verification distinguishes observed fields from unverified service",async()=>{
+ const r=await verifyAppliedChange("/queue/simple/set",{".id":"*1","max-limit":"5M/5M"},config,read({"/queue/simple":[{".id":"*1","max-limit":"5M/5M"}]}));
+ assert.equal(r.status,"OBSERVED_FIELDS");
+ const partial=await verifyAppliedChange("/queue/simple/set",{".id":"*1","max-limit":"5M/5M"},config,read({"/queue/simple":[{".id":"*1","max-limit":"10M/10M"}]}));
+ assert.equal(partial.status,"PARTIAL");
+});

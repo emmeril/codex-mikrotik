@@ -107,3 +107,14 @@ test("HTTP server authenticates requests without requiring a RouterOS connection
   const result = await initialized.json() as { result?: { serverInfo?: { name?: string } } };
   assert.equal(result.result?.serverInfo?.name, "codex-mikrotik");
 });
+
+ test("approval fingerprint binds observed audit evidence",()=>{
+ const store=new HttpApprovalStore(5000);
+ const a=store.create("tenant","/queue/simple/set",{".id":"*1"},"a".repeat(64));
+ const b=store.create("tenant","/queue/simple/set",{".id":"*1"},"b".repeat(64));
+ assert.notEqual(a.fingerprint,b.fingerprint);
+ assert.equal(store.approve(a.id,a.fingerprint),true);
+ const taken=store.take(a.id,"tenant");
+ assert.ok(taken.ok);
+ if(taken.ok)assert.equal(taken.change.evidenceFingerprint,"a".repeat(64));
+ });

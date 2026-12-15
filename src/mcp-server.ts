@@ -35,15 +35,15 @@ export function createMikrotikMcpServer(
   server.registerTool("mikrotik_full_audit", {
     title: "Collect one bounded A-Z audit domain",
     description: "Start with domain=system then use the returned audit_id for every domain in coverage. Reads actual fixed-projection RouterOS menus; no writes. A full audit requires all applicable domains and additional evidence for gaps.",
-    inputSchema: { domain: z.enum(AUDIT_DOMAIN_NAMES as [string, ...string[]]).default("system"), audit_id: auditId.optional() },
+    inputSchema: { domain: z.enum(AUDIT_DOMAIN_NAMES as [string, ...string[]]).default("system"), audit_id: auditId.optional(), row_limit: z.number().int().min(1).max(1000).default(128) },
     annotations: auditAnnotations,
-  }, async ({domain,audit_id})=>toolResult(()=>auditDomain(domain,audit_id)));
+  }, async ({domain,audit_id,row_limit})=>toolResult(()=>auditDomain(domain,audit_id,undefined,undefined,row_limit)));
   for (const name of ["mikrotik_script_audit","mikrotik_scheduler_audit"] as const) {
     server.registerTool(name,{
       title:"Collect automation and script dependencies",
       description:"Read scheduler, scripts and event hooks via fixed projections. Source opt-in is local only; return structural hints, not raw source. Both names collect the same automation domain.",
-      inputSchema:{audit_id:auditId.optional()},annotations:auditAnnotations,
-    },async ({audit_id})=>toolResult(()=>auditDomain("automation",audit_id)));
+      inputSchema:{audit_id:auditId.optional(),row_limit:z.number().int().min(1).max(1000).default(128)},annotations:auditAnnotations,
+    },async ({audit_id,row_limit})=>toolResult(()=>auditDomain("automation",audit_id,undefined,undefined,row_limit)));
   }
   server.registerTool("mikrotik_audit_verify",{
     description:"Check server-generated evidence ledger for a fresh audit_id; not a guarantee of full system knowledge.",
@@ -182,10 +182,10 @@ export function createMikrotikMcpServer(
       },
       async ({ command, attributes }) => toolResult(async () => {
         validateHttpWrite(command, attributes, config);
-        await requireAuditForWrite(command, attributes);
+        const evidenceFingerprint = await requireAuditForWrite(command, attributes);
         return {
           status: "awaiting_local_administrator",
-          ...approvals.create(principalForToken(config.bearerToken), command, attributes),
+          ...approvals.create(principalForToken(config.bearerToken), command, attributes, evidenceFingerprint),
         };
       }),
     );
@@ -207,9 +207,10 @@ export function createMikrotikMcpServer(
       async ({ preview_id }) => toolResult(async () => {
         const taken = approvals.take(preview_id, principalForToken(config.bearerToken));
         if (!taken.ok) throw new Error("Approval required: " + taken.reason);
-        const { command, attributes } = taken.change;
+        const { command, attributes, evidenceFingerprint } = taken.change;
         validateHttpWrite(command, attributes, config);
-        return await runWriteCommand(command, attributes);
+        if(!evidenceFingerprint)throw new Error("Preview has no audit evidence; prepare again");
+        return await runWriteCommand(command, attributes, evidenceFingerprint);
       }),
     );
   } else {

@@ -35,20 +35,21 @@ type HookSpec = { menu: string; fields: string[]; hooks: string[]; optional7?: s
 const hooks: HookSpec[] = [
   {menu:"/system/script",fields:["name","owner","policy","run-count"],hooks:["source"]},
   {menu:"/system/scheduler",fields:["name","disabled","interval","start-date","start-time","next-run","run-count","policy"],hooks:["on-event"]},
-  {menu:"/tool/netwatch",fields:["name","host","disabled","interval","status"],hooks:["up-script","down-script"],optional7:["test-script"]},
+  {menu:"/tool/netwatch",fields:["name","host","disabled","interval","status","type","src-address","timeout","packet-count","thr-loss-percent","startup-delay","start-delay","ignore-initial-up","ignore-initial-down"],hooks:["up-script","down-script"],optional7:["test-script"]},
   {menu:"/ip/dhcp-client",fields:["interface","disabled","status"],hooks:["script"]},
   {menu:"/ip/dhcp-server",fields:["name","interface","disabled"],hooks:["lease-script"]},
   {menu:"/ip/dhcp-server/alert",fields:["interface","disabled"],hooks:["on-alert"]},
   {menu:"/ppp/profile",fields:["name"],hooks:["on-up","on-down"]},
   {menu:"/ip/hotspot/user/profile",fields:["name"],hooks:["on-login","on-logout"]},
   {menu:"/interface/vrrp",fields:["name","disabled","interface"],hooks:["on-master","on-backup","on-fail"]},
-  {menu:"/tool/traffic-monitor",fields:["name","disabled","interface"],hooks:["on-event"]},
+  {menu:"/tool/traffic-monitor",fields:["name","disabled","interface","traffic","trigger","threshold"],hooks:["on-event"]},
 ];
 const knownMenus = [...new Set([...Object.values(AUDIT_DOMAINS).flat().map(s=>s.menu), ...hooks.map(s=>s.menu)])];
 const writeActions = ["add","set","remove","enable","disable","move","reset-counters"];
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const yes = (value?: string) => value === "true" || value === "yes";
 const sourceAllowed = () => process.env.MIKROTIK_AUDIT_SCRIPT_SOURCE_ENABLED === "true";
+const stableRow = (row: RouterOsRecord) => Object.fromEntries(Object.entries(row).sort(([a],[b])=>a.localeCompare(b)));
 const cap = (value: string) => value.length > 512 ? value.slice(0,512) + "[truncated]" : value;
 const project = (row: RouterOsRecord, fields: string[]) => Object.fromEntries(fields.flatMap(field => typeof row[field] === "string" ? [[field, cap(row[field]!)]] : []));
 const esc = (value: string) => value.replace(/[.*+?^$()[\]{}|\\]/g, "\\$&");
@@ -73,9 +74,11 @@ export function analyzeSource(source: string, scriptNames: string[] = []) {
 }
 
 function makeReader(config: RouterOsConfig): Reader {
+  const deadline = Date.now() + 55_000;
   return async (menu, fields, limit) => {
+    if(Date.now()>=deadline)throw new Error("Audit collection deadline exceeded");
     const client = new RouterOsClient({...config, connectTimeoutMs:Math.min(config.connectTimeoutMs,4000),commandTimeoutMs:Math.min(config.commandTimeoutMs,5000)});
-    try { await client.connect(); return await client.command(menu+"/print",{proplist:fields,limit}); }
+    try { await client.connect(); return await client.command(menu+"/print",{proplist:fields,limit,maxReplyBytes:512*1024,totalTimeoutMs:Math.max(1,Math.min(5000,deadline-Date.now()))}); }
     finally {client.close();}
   };
 }
@@ -85,7 +88,8 @@ async function scan(reader: Reader, s: Spec, limit: number, major: number): Prom
   try {
     const raw = await reader(s.menu,s.fields,limit);
     const rows = raw.map(row=>project(row,s.fields));
-    const partial = raw.length>=limit || raw.some(row=>Object.values(project(row,s.fields)).some(v=>v.endsWith("[truncated]")));
+    let partial = raw.length>=limit || rows.some(row=>Object.values(row).some(v=>String(v).endsWith("[truncated]")));
+    while(Buffer.byteLength(JSON.stringify(rows))>128*1024){rows.pop();partial=true;}
     return {menu:s.menu,observed_at,status:partial?"PARTIAL":"VERIFIED",rows,
       ...(partial?{reason:"Row or field cap reached; completeness not established"}:{})};
   } catch {
@@ -133,14 +137,14 @@ export async function scanAutomation(reader:Reader,limit:number,major:number,all
         return {field,...analysis};
       });
       // Hash actual source and stable trigger fields locally; never return source or credential values.
-      fingerprintParts.push([s.menu,row[".id"],row.name,row.disabled,row.interval,row["start-date"],row["start-time"],row.policy,row.owner,row.interface,row.host,
+      fingerprintParts.push([s.menu,stableRow(Object.fromEntries(Object.entries(row).filter(([f])=>f!== "run-count" && f!=="next-run" && f!=="status"))),
         fields.map(f=>[f,allowSource?row[f]:undefined])]);
       return {metadata,active,bodies};
     });
     evidence.push({menu:s.menu,observed_at,status:incomplete?"PARTIAL":"VERIFIED",count:rows.length,entries,
       ...(incomplete?{reason:"Source omitted, unparsed, nonempty or capped; structural hints do not prove behavior"}:{})});
   }
-  const readable=allowSource && evidence.length===hooks.length && collected.every(x=>x.rows.length<limit && x.rows.every(r=>x.fields.every(f=>typeof r[f]==="string" && r[f]!.length<=65536)));
+  const readable=allowSource && evidence.every(e=>e.status!=="BLOCKED") && collected.length===hooks.length && collected.every(x=>x.rows.length<limit && x.rows.every(r=>x.fields.every(f=>typeof r[f]==="string" && r[f]!.length<=65536)));
   return {evidence,source_enabled:allowSource,source_inventory_complete:readable,unresolved,possible_write_menus:[...possibleWrites].sort(),
     review_fingerprint:readable?hash(fingerprintParts):null,
     note:"No source executed or returned. External controllers and triggers outside this catalog are not verified; manual review is required for nonempty automation."};
@@ -168,9 +172,9 @@ function ledger(s:Snapshot){
     full_system_verified:false,
     note:"VERIFIED means projected menu read, not complete feature semantics. Catalog is finite; snapshots are non-atomic; runtime, external automation and undocumented/package-specific dependencies require separate evidence."};
 }
-export async function auditDomain(domain:string,id?:string,config=loadConfig(),reader=makeReader(config)){
+export async function auditDomain(domain:string,id?:string,config=loadConfig(),reader=makeReader(config),rowLimit=128){
   if(!AUDIT_DOMAIN_NAMES.includes(domain)) throw new Error("Unknown audit domain");
-  const limit=Math.min(config.maxRows,64);
+  const limit=Math.min(config.maxRows,Math.max(1,Math.min(1000,rowLimit)));
   const router=await identity(reader,Math.max(2,limit));
   let s:Snapshot;
   if(id){
@@ -178,7 +182,7 @@ export async function auditDomain(domain:string,id?:string,config=loadConfig(),r
     if(s.router.name!==router.name || s.router.version!==router.version || s.router.board!==router.board) throw new Error("Router identity/version changed; start over");
   } else {
     for(const [k,v] of snapshots) if(Date.now()-v.created>ttl) snapshots.delete(k);
-    while(snapshots.size>=8) snapshots.delete(snapshots.keys().next().value!);
+    while(snapshots.size>=4) snapshots.delete(snapshots.keys().next().value!);
     s={id:randomUUID(),router,routerKey:key(config),created:Date.now(),updated:Date.now(),domains:{}};
     snapshots.set(s.id,s);
   }
@@ -239,7 +243,7 @@ export async function validateConfigChange(command:string,attributes:Attributes,
   if(!selected||!writeActions.includes(action))return {allowed:false,reasons:["Menu/action outside audit gate catalog"],evidence:[],automation:null};
   // Do not present a projected read as sufficient for security, automation or management changes.
   if(!["queues","firewall","routing","addressing","interfaces","switching"].includes(selected[0]))return {allowed:false,reasons:["High-risk or unsupported change; use local administrator workflow"],evidence:[],automation:null};
-  const limit=Math.min(config.maxRows,64),router=await identity(reader,Math.max(2,limit));
+  const limit=Math.min(config.maxRows,512),router=await identity(reader,Math.max(2,limit));
   const relevant=[selected[1].find(s=>s.menu===menu)!,...(
     selected[0]==="queues"?[...AUDIT_DOMAINS.queues!,...AUDIT_DOMAINS.firewall!.filter(s=>s.menu==="/ip/firewall/filter"||s.menu==="/ip/firewall/mangle")]:
     selected[0]==="firewall"?AUDIT_DOMAINS.firewall!:
@@ -250,11 +254,17 @@ export async function validateConfigChange(command:string,attributes:Attributes,
   for(const e of evidence)if(e.status!=="VERIFIED"&&e.status!=="NOT_APPLICABLE")reasons.push("Missing complete projected evidence: "+e.menu);
   const target=evidence.find(e=>e.menu===menu);
   if(target?.status!=="VERIFIED")reasons.push("Target menu not verified");
+  if(Object.keys(attributes).some(k=>/^(source|script|lease-script|on-.+|.+-script|password|secret|private-key|token|passphrase|copy-from)$/i.test(k)))reasons.push("Sensitive, event-hook or copy-from attributes require local administrator workflow");
+  if(Object.hasOwn(attributes,".id")&&Object.hasOwn(attributes,"numbers"))reasons.push("Conflicting selectors .id and numbers");
   if(action!=="add"){
     const selector=attributes[".id"]??attributes.numbers;
-    if(typeof selector!=="string"||!selector.startsWith("*")||selector.includes(",")||!target?.rows.some(r=>r[".id"]===selector))reasons.push("Exact existing RouterOS .id required");
+    if(typeof selector!=="string"||!/^\*[0-9a-f]+$/i.test(selector)||!target?.rows.some(r=>r[".id"]===selector))reasons.push("Exact existing RouterOS .id required");
     if(target?.rows.some(r=>r[".id"]===selector&&(yes(r.dynamic)||yes(r.invalid))))reasons.push("Dynamic or invalid target requires local administrator review");
-  }else if(typeof attributes.name==="string"&&target?.rows.some(r=>r.name===attributes.name))reasons.push("Duplicate name in target menu");
+  }else {
+    if(Object.hasOwn(attributes,".id")||Object.hasOwn(attributes,"numbers"))reasons.push("Add must not include an existing-object selector");
+    if(typeof attributes.name==="string"&&target?.rows.some(r=>r.name===attributes.name))reasons.push("Duplicate name in target menu");
+    if(menu==="/ip/firewall/address-list"&&target?.rows.some(r=>r.list===attributes.list&&r.address===attributes.address))reasons.push("Duplicate address-list entry");
+  }
   if(selected[0]==="queues"&&typeof attributes.queue==="string"){
     const types=evidence.find(e=>e.menu==="/queue/type")?.rows??[];
     for(const q of attributes.queue.split("/"))if(!types.some(r=>r.name===q))reasons.push("Queue type not verified: "+q);
@@ -264,10 +274,31 @@ export async function validateConfigChange(command:string,attributes:Attributes,
   const reviewed=automation.review_fingerprint!==null&&automation.review_fingerprint===process.env.MIKROTIK_AUDIT_REVIEWED_AUTOMATION_SHA256&&reviewedMenus.includes(menu);
   if(!automation.source_inventory_complete)reasons.push("Automation source inventory incomplete; local audit source access and complete reads required");
   if((automation.unresolved||automation.possible_write_menus.includes(menu))&&!reviewed)reasons.push("Nonempty/possibly conflicting automation requires local administrator source review for this menu");
-  return {allowed:reasons.length===0,reasons,router,evidence,automation,reviewed,
+  const fingerprint=hash([key(config),router.name,router.version,router.board,command,Object.entries(attributes).sort(([a],[b])=>a.localeCompare(b)),evidence.map(e=>[e.menu,e.status,e.rows.map(stableRow)]),automation.review_fingerprint]);
+  return {allowed:reasons.length===0,reasons,router,evidence,automation,reviewed,fingerprint,
     note:"Preflight evidence gate only; does not guarantee syntax, reachability, rollback, absence of external controllers or atomicity. Human approval is still mandatory."};
 }
 export async function requireAuditForWrite(command:string,attributes:Attributes,config=loadConfig()){
   const result=await validateConfigChange(command,attributes,config);
-  if(!result.allowed)throw new Error("Audit gate blocked change: "+result.reasons.join("; "));
+  if(!result.allowed || !("fingerprint" in result) || !result.fingerprint)throw new Error("Audit gate blocked change: "+result.reasons.join("; "));
+  return result.fingerprint;
+}
+
+export async function verifyAppliedChange(command:string,attributes:Attributes,config:RouterOsConfig,reader=makeReader(config)){
+  const menu=command.slice(0,command.lastIndexOf("/")),action=command.slice(command.lastIndexOf("/")+1);
+  const s=Object.values(AUDIT_DOMAINS).flat().find(s=>s.menu===menu);
+  if(!s)return {status:"UNVERIFIED",reason:"Menu outside audit catalog"};
+  try{
+    const evidence=await scan(reader,s,Math.min(config.maxRows,512),s.ros??0);
+    if(evidence.status!=="VERIFIED")return {status:"UNVERIFIED",menu,reason:"Post-write read incomplete"};
+    const selector=attributes[".id"]??attributes.numbers;
+    const matches=action==="add"?evidence.rows.filter(r=>typeof attributes.name==="string"?r.name===attributes.name:menu==="/ip/firewall/address-list"&&r.list===attributes.list&&r.address===attributes.address):evidence.rows.filter(r=>r[".id"]===selector);
+    if(action==="remove")return {status:matches.length===0?"OBSERVED_REMOVED":"UNVERIFIED",menu,observed_at:evidence.observed_at};
+    if(matches.length!==1)return {status:"UNVERIFIED",menu,reason:"Exact unique object not observed"};
+    const row=matches[0]!;
+    if(action==="enable"||action==="disable")return {status:row.disabled!==undefined&&yes(row.disabled)===(action==="disable")?"OBSERVED_STATE":"UNVERIFIED",menu,observed_at:evidence.observed_at};
+    const expected=Object.entries(attributes).filter(([k])=>k!==".id"&&k!=="numbers");
+    const checked=expected.filter(([k,v])=>row[k]!==undefined&&String(row[k])===(typeof v==="boolean"?(v?"true":"false"):String(v))).map(([k])=>k);
+    return {status:(action==="set"||action==="add")&&expected.length>0&&checked.length===expected.length?"OBSERVED_FIELDS":"PARTIAL",menu,observed_at:evidence.observed_at,matched_fields:checked,unverified_fields:expected.map(([k])=>k).filter(k=>!checked.includes(k)),note:"Immediate configuration read-back only; does not prove service health or persistence after automation cycle."};
+  }catch{return {status:"UNVERIFIED",menu,reason:"Post-write read failed"};}
 }

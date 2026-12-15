@@ -11,6 +11,8 @@ export interface CommandOptions {
   queries?: string[];
   proplist?: string[];
   limit?: number;
+  maxReplyBytes?: number;
+  totalTimeoutMs?: number;
 }
 
 export class RouterOsError extends Error {
@@ -64,7 +66,7 @@ export class RouterOsClient {
       words.push(`=.proplist=${options.proplist.join(",")}`);
     }
     words.push(...(options.queries ?? []));
-    return (await this.exchange(words, options.limit)).rows;
+    return (await this.exchange(words, options.limit, options.maxReplyBytes, options.totalTimeoutMs)).rows;
   }
 
   close(): void {
@@ -103,18 +105,25 @@ export class RouterOsClient {
     ]);
   }
 
-  private async exchange(words: string[], limit?: number): Promise<Reply> {
+  private async exchange(words: string[], limit?: number, maxReplyBytes?: number, totalTimeoutMs?: number): Promise<Reply> {
     if (!this.socket || !this.reader) throw new Error("Client belum terhubung");
     await write(this.socket, encodeSentence(words));
 
     const rows: RouterOsRecord[] = [];
     const rowLimit = Math.min(limit ?? this.config.maxRows, this.config.maxRows);
+    const deadline = totalTimeoutMs === undefined ? Infinity : Date.now() + totalTimeoutMs;
+    let replyBytes = 0;
     while (true) {
+      if(Date.now() >= deadline) throw new Error("RouterOS reply deadline exceeded");
       const sentence = await withTimeout(
         this.reader.readSentence(),
-        this.config.commandTimeoutMs,
+        Math.min(this.config.commandTimeoutMs, deadline - Date.now()),
         "Perintah RouterOS melewati batas waktu",
       );
+      if(maxReplyBytes !== undefined) {
+        for(const word of sentence) replyBytes += Buffer.byteLength(word) + 5;
+        if(replyBytes > maxReplyBytes) throw new Error("RouterOS audit reply byte cap exceeded");
+      }
       const [type, ...parts] = sentence;
       const attributes = parseAttributes(parts);
       if (type === "!empty") continue;

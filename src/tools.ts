@@ -1,4 +1,4 @@
-import { requireAuditForWrite } from "./audit.js";
+import { requireAuditForWrite, verifyAppliedChange } from "./audit.js";
 import { RouterOsClient, type CommandOptions } from "./client.js";
 import { loadConfig, type RouterOsConfig } from "./config.js";
 
@@ -93,6 +93,7 @@ export async function runReadCommand(
 export async function runWriteCommand(
   command: string,
   attributes: Record<string, string | number | boolean>,
+  expectedEvidence?: string,
 ): Promise<unknown> {
   const config = loadConfig();
   if (!config.writeEnabled) {
@@ -101,14 +102,10 @@ export async function runWriteCommand(
     );
   }
   validateWriteOperation(command, attributes);
-  await requireAuditForWrite(command, attributes, config);
-  return withClient(
-    async (client) => {
-      const rows = await client.command(command, { attributes, limit: 20 });
-      return { command, status: "done", rows };
-    },
-    config,
-  );
+  const fingerprint = await requireAuditForWrite(command, attributes, config);
+  if(expectedEvidence !== undefined && expectedEvidence !== fingerprint) throw new Error("Audit evidence changed since preview; prepare and approve again");
+  const rows = await withClient(client => client.command(command, { attributes, limit: 20 }), config);
+  return { command, status: "done", rows, verification: await verifyAppliedChange(command, attributes, config) };
 }
 
 export function validateWriteOperation(
