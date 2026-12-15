@@ -1,4 +1,4 @@
-import { auditDomain, AUDIT_DOMAIN_NAMES, verifyAudit, snapshotTopology, dependencyMap, diffSnapshots, knowledge } from "./audit.js";
+import { auditDomain, AUDIT_DOMAIN_NAMES, verifyAudit, snapshotTopology, dependencyMap, diffSnapshots, knowledge, readAutomationSource, AUTOMATION_MENUS } from "./audit.js";
 import { refreshExport, parseLocalExport, configContext, configSearch, exportDiff, hybridAudit, hybridVerify, validateHybridChange } from "./export-audit.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod/v4";
@@ -20,7 +20,7 @@ const attributesSchema = z
 export function createMikrotikMcpServer(): McpServer {
   const server = new McpServer({
     name: "codex-mikrotik",
-    version: "0.3.0",
+    version: "0.3.1",
   }, { instructions: NETWORK_ENGINEER_INSTRUCTIONS });
 
   const auditAnnotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true };
@@ -65,10 +65,14 @@ export function createMikrotikMcpServer(): McpServer {
   for (const name of ["mikrotik_script_audit","mikrotik_scheduler_audit"] as const) {
     server.registerTool(name,{
       title:"Collect automation and script dependencies",
-      description:"Read scheduler, scripts and event hooks via fixed projections. Dedicated source analysis is enabled by default; return structural hints, not raw source. Both names collect the same automation domain.",
+      description:"Read scheduler, scripts and event hooks via fixed projections. Dedicated source analysis is enabled by default; return structural hints. For actual source use mikrotik_automation_source per exact object, independent of snapshot. Both names collect the same automation domain.",
       inputSchema:{audit_id:auditId.optional(),row_limit:z.number().int().min(1).max(1000).default(128)},annotations:auditAnnotations,
     },async ({audit_id,row_limit})=>toolResult(()=>auditDomain("automation",audit_id,undefined,undefined,row_limit)));
   }
+  server.registerTool("mikrotik_automation_source",{
+    description:"Read a specific live script or event hook directly via native API, independent of audit snapshot. Discover exact selector via metadata or script audit. Default returns redacted lexical source view; provide observed focus names (e.g. LOCAL-ALL) to preserve their literals. If sensitive read was already enabled locally, raw=true allows the exact source; never output secrets in reports. Follow next_offset and named scripts. No execution, no export.",
+    inputSchema:{menu:z.enum(AUTOMATION_MENUS as [string,...string[]]),selector_field:z.enum([".id","name","interface","host"]).default(".id"),selector:z.string().min(1).max(160),field:z.string().max(40).optional(),focus:z.array(z.string().max(80)).max(12).default([]),offset:z.number().int().min(0).max(65536).default(0),raw:z.boolean().default(false)},annotations:auditAnnotations,
+  },async input=>toolResult(()=>readAutomationSource(input)));
   server.registerTool("mikrotik_audit_verify",{
     description:"Check server-generated evidence ledger for a fresh audit_id; not a guarantee of full system knowledge.",
     inputSchema:{audit_id:auditId},annotations:auditAnnotations,

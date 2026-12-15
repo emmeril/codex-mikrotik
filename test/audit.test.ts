@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { analyzeSource, scanAutomation, auditDomain, verifyAudit, snapshotTopology, diffSnapshots, validateConfigChange, knowledge, verifyAppliedChange } from "../src/audit.js";
+import { analyzeSource, scanAutomation, auditDomain, verifyAudit, snapshotTopology, diffSnapshots, validateConfigChange, knowledge, verifyAppliedChange, readAutomationSource, automationSourceView } from "../src/audit.js";
 import type { RouterOsConfig } from "../src/config.js";
 import type { RouterOsRecord } from "../src/client.js";
 
@@ -73,4 +73,21 @@ test("DHCP enable uses verified target despite unrelated unavailable menu",async
  assert.ok("warnings" in result && result.warnings.some(w=>w.includes("/routing/rule")));
  assert.ok("warnings" in result && result.warnings.some(w=>w.includes("inventory incomplete")));
  assert.equal((await validateConfigChange("/ip/dhcp-client/enable",{".id":"*9"},config,reader)).allowed,false);
+});
+
+test("targeted source reads actual hook without snapshot and preserves focus, not secrets",async()=>{
+ const body=':if ($bound = true) do={ /ip firewall address-list add list="LOCAL-ALL" address=$"gateway-address" }\n:local password "private-secret"';
+ const result=await readAutomationSource({menu:"/ip/dhcp-client",selector_field:".id",selector:"*4",focus:["LOCAL-ALL"]},config,async(menu,fields,query)=>{
+  assert.equal(menu,"/ip/dhcp-client");assert.equal(query,"?.id=*4");assert.ok(fields.includes("script"));
+  return [{".id":"*4",interface:"ether4",script:body}];
+ });
+ assert.match(JSON.stringify(result),/LOCAL-ALL/);
+ assert.match(JSON.stringify(result),/firewall address-list add/);
+ assert.ok(!JSON.stringify(result).includes("private-secret"));
+ assert.ok(!JSON.stringify(automationSourceView(':local x "hidden-value"')).includes("hidden-value"));
+ await assert.rejects(readAutomationSource({menu:"/ip/dhcp-client",selector_field:".id",selector:"*4",raw:true},config,async()=>[]),/Raw source/);
+});
+test("source access does not need global sensitive read when using redacted view",async()=>{
+ const result=await readAutomationSource({menu:"/system/scheduler",selector_field:"name",selector:"job"},config,async()=>[{name:"job","on-event":"job2"}]);
+ assert.equal(result.bodies[0]?.status,"READ");
 });

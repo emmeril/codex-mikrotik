@@ -115,6 +115,7 @@ Tool yang tersedia:
 | `mikrotik_full_audit` | Mengumpulkan bukti konfigurasi per domain | Aktif |
 | `mikrotik_script_audit` | Analisis struktural script dan event hook | Aktif |
 | `mikrotik_scheduler_audit` | Audit scheduler, Netwatch dan otomatisasi | Aktif |
+| `mikrotik_automation_source` | Baca source/hook objek tertentu langsung lewat API tanpa snapshot | Aktif |
 | `mikrotik_dependency_map` | Peta referensi konfigurasi dan petunjuk otomatisasi | Aktif |
 | `mikrotik_topology` | Peta relasi topologi dari snapshot | Aktif |
 | `mikrotik_config_diff` | Bandingkan proyeksi terverifikasi dari dua snapshot | Aktif |
@@ -210,7 +211,7 @@ Audit bukan sekadar membaca satu menu. AI harus mengumpulkan bukti dari seluruh 
 
 ### Alur audit API-first
 
-Default v0.3.0 tidak membuat file export. Audit dan perubahan menggunakan API langsung. Export RSC hanyalah fitur opsional untuk permintaan export eksplisit; tidak diperlukan untuk optimasi, diagnosis atau penulisan. Untuk menggunakannya, aktifkan kedua flag export sesuai [panduan opsional](docs/export-first.md). Jangan panggil export berulang bila gagal.
+Default v0.3.1 tidak membuat file export. Audit dan perubahan menggunakan API langsung. Export RSC hanyalah fitur opsional untuk permintaan export eksplisit; tidak diperlukan untuk optimasi, diagnosis atau penulisan. Untuk menggunakannya, aktifkan kedua flag export sesuai [panduan opsional](docs/export-first.md). Jangan panggil export berulang bila gagal.
 
 1. Mulai `mikrotik_full_audit` dengan `domain=system` untuk memverifikasi identitas dan versi router.
 2. Gunakan `audit_id` yang sama untuk setiap domain pada daftar coverage, termasuk interface, switching, addressing, routing, firewall, queues, Hotspot/PPP, VPN, IPv6, management, wireless, fitur tambahan dan automation.
@@ -221,7 +222,7 @@ Default v0.3.0 tidak membuat file export. Audit dan perubahan menggunakan API la
 
 ### Analisis otomatisasi
 
-Analyzer khusus aktif secara default, mengembalikan petunjuk struktural tanpa source mentah dan tidak menjalankan script. Pembacaan source yang tidak lengkap atau konflik material harus ditindaklanjuti; keberadaan script saja bukan alasan meminta approval fingerprint. Tidak ada pengaturan manual fingerprint/menu. Generic sensitive read tetap nonaktif secara default.
+Analyzer khusus aktif secara default. Gunakan `mikrotik_automation_source` untuk membaca script/hook spesifik dengan selector aktual (.id/nama/interface/host), tanpa snapshot. Default menghasilkan tampilan leksikal tersanitasi dengan `focus` untuk nama target yang sudah diketahui (misalnya LOCAL-ALL); ikuti `next_offset` dan script yang dipanggil. Bila `MIKROTIK_SENSITIVE_READ_ENABLED=true` sudah dikonfigurasi lokal, `raw=true` memungkinkan source lengkap per halaman; jangan tampilkan secret dalam laporan. Tool tidak menjalankan script. Jika snapshot gagal, lanjutkan query dan source langsung sebelum meminta salinan manual. Pembacaan source yang tidak lengkap atau konflik material harus ditindaklanjuti; keberadaan script saja bukan alasan meminta approval fingerprint. Tidak ada pengaturan manual fingerprint/menu. Generic sensitive read tetap nonaktif secara default.
 
 ### Contoh permintaan
 
@@ -255,4 +256,4 @@ node dist/server.js --version
 codex mcp get mikrotik
 ```
 
-Versi yang diharapkan: `codex-mikrotik 0.3.0 api-first`. Path yang terdaftar harus menuju dist/server.js dari checkout ini. Tutup seluruh sesi Codex lama sebelum membuka sesi baru. Pada .env lama, ubah MIKROTIK_EXPORT_ENABLED dan MIKROTIK_EXPORT_API_TEMP_FILES menjadi false atau hapus keduanya. Tidak perlu export, FTP, PM2 atau SSH untuk audit dan perubahan normal.
+Versi yang diharapkan: `codex-mikrotik 0.3.1 api-first`. Path yang terdaftar harus menuju dist/server.js dari checkout ini. Tutup seluruh sesi Codex lama sebelum membuka sesi baru. Pada .env lama, ubah MIKROTIK_EXPORT_ENABLED dan MIKROTIK_EXPORT_API_TEMP_FILES menjadi false atau hapus keduanya. Tidak perlu export, FTP, PM2 atau SSH untuk audit dan perubahan normal.

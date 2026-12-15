@@ -99,7 +99,7 @@ test("stdio export, hybrid audit and confirmed address creation work through nat
             assert.ok(words.includes("?dst-address=0.0.0.0/0"));
             for (const id of ["*1", "*2", "*3"]) send("!re", `=.id=${id}`);
             break;
-          case "/system/scheduler/print": send("!re","=name=job","=on-event=/queue simple set *1 max-limit=5M/5M"); break;
+          case "/system/scheduler/print": send("!re","=.id=*9","=name=job","=on-event=/queue simple set *1 max-limit=5M/5M"); break;
           case "/ip/address/print":
             if (added) send("!re", "=.id=*2", `=address=${address}`, "=interface=ether3");
             break;
@@ -181,6 +181,9 @@ test("stdio export, hybrid audit and confirmed address creation work through nat
     const automation = await call(name, { audit_id: audit.audit_id });
     assert.equal(automation.evidence.source_inventory_complete, true);
   }
+  const source=await call("mikrotik_automation_source",{menu:"/system/scheduler",selector:"*9",focus:["5M"]});
+  assert.equal(source.bodies[0].status,"READ");
+  assert.match(source.bodies[0].source,/queue simple set/);
   const coverage = await call("mikrotik_audit_verify", { audit_id: audit.audit_id });
   assert.equal(coverage.full_system_verified, false);
 
@@ -240,7 +243,7 @@ test("API-first enables exact DHCP client even when export is disabled; no file 
     MIKROTIK_HOST:"127.0.0.1",MIKROTIK_PORT:String(endpoint.port),MIKROTIK_USERNAME:"mock",MIKROTIK_PASSWORD:"mock",
     MIKROTIK_WRITE_ENABLED:"true",MIKROTIK_EXPORT_ENABLED:"false",MIKROTIK_EXPORT_API_TEMP_FILES:"false",
   }}));
-  assert.equal(client.getServerVersion()?.version,"0.3.0");
+  assert.equal(client.getServerVersion()?.version,"0.3.1");
   const denied=await client.callTool({name:"mikrotik_export_config",arguments:{}});assert.equal(denied.isError,true);
   const result=await client.callTool({name:"mikrotik_execute",arguments:{command:"/ip/dhcp-client/enable",attributes:{".id":"*4"},confirm:true}});
   assert.equal(result.isError??false,false,JSON.stringify(result.content));
