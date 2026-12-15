@@ -1,3 +1,5 @@
+> Historical verification report for an earlier revision; HTTP MCP has since been removed. This is not the current test inventory.
+
 # Verifikasi perubahan diagnosis
 
 Pemeriksaan dilakukan pada 9 November 2026. Perubahan mencakup backend MCP, instruksi agent, alat diagnosis, pengujian dan dokumentasi. Tidak ada UI, layout, aset visual atau tema yang dibuat atau diubah.

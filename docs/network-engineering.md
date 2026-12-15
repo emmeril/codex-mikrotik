@@ -193,7 +193,6 @@ Langkah berikutnya: [pemeriksaan terarah atau rencana perubahan]
 | --- | --- |
 | MCP stdio | `mikrotik_execute`, write gate aktif dan `confirm=true` setelah command ditinjau dan disetujui pengguna |
 | Telegram | Preview rencana dan konfirmasi dari chat/pengguna yang berhak; pertahankan pemeriksaan identitas dan masa berlaku rencana |
-| MCP HTTP | `mikrotik_prepare_change`, persetujuan administrator di terminal, lalu `mikrotik_commit_change` dengan preview yang sama; lihat [panduan HTTP MCP](chatgpt-mcp.md) |
 
 Tidak ada transaksi atomik lintas command dan tidak ada jaminan rollback otomatis. Reset counter, memutus sesi, menonaktifkan link, reboot atau mengubah policy bukan pembacaan biasa; sebagian juga tidak tersedia lewat tool tulis. Jangan menjanjikan aksi yang tidak disediakan server.
 

@@ -18,6 +18,8 @@ test("MCP clients discover diagnosis tools, instructions and offline runbooks wi
   assert.match(client.getInstructions() ?? "", /audit parsial/);
   assert.match(client.getInstructions() ?? "", /Jangan membuka sensitive read otomatis/);
   const { tools } = await client.listTools();
+  assert.ok(tools.some(t=>t.name==="mikrotik_execute"));
+  assert.ok(!tools.some(t=>["mikrotik_prepare_change","mikrotik_commit_change"].includes(t.name)));
   for (const name of READ_ONLY_TOOL_NAMES) {
     const tool = tools.find((candidate) => candidate.name === name);
     assert.ok(tool, name);

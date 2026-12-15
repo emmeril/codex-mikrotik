@@ -1,5 +1,5 @@
 import { auditDomain, AUDIT_DOMAIN_NAMES, verifyAudit, snapshotTopology, dependencyMap, diffSnapshots, knowledge } from "./audit.js";
-import { refreshExport, parseLocalExport, configContext, configSearch, exportDiff, hybridAudit, hybridVerify, validateHybridChange, requireHybridForWrite } from "./export-audit.js";
+import { refreshExport, parseLocalExport, configContext, configSearch, exportDiff, hybridAudit, hybridVerify, validateHybridChange } from "./export-audit.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod/v4";
 import { monitorEthernet, monitorTraffic, pingRouter } from "./diagnostics.js";
@@ -10,12 +10,6 @@ import {
   runReadCommand,
   runWriteCommand,
 } from "./tools.js";
-import {
-  HttpApprovalStore,
-  type HttpConfig,
-  validateHttpWrite,
-  principalForToken,
-} from "./http-security.js";
 
 const scalar = z.union([z.string(), z.number(), z.boolean()]);
 const attributesSchema = z
@@ -23,9 +17,7 @@ const attributesSchema = z
   .default({})
   .describe("RouterOS API attributes without the leading '='");
 
-export function createMikrotikMcpServer(
-  http?: { config: HttpConfig; approvals: HttpApprovalStore },
-): McpServer {
+export function createMikrotikMcpServer(): McpServer {
   const server = new McpServer({
     name: "codex-mikrotik",
     version: "0.2.0",
@@ -194,77 +186,24 @@ export function createMikrotikMcpServer(
       ),
   );
 
-  if (http) {
-    const { config, approvals } = http;
-
-    server.registerTool(
-      "mikrotik_prepare_change",
-      {
-        title: "Preview RouterOS configuration change",
-        description:
-          "Prepare but do NOT execute a single allowlisted RouterOS write. Requires separate terminal administrator approval. Return the exact preview id, fingerprint and expiration to the user.",
-        inputSchema: {
-          command: z.string().min(3).max(200),
-          attributes: attributesSchema,
-        },
-        annotations: {
-          readOnlyHint: false, destructiveHint: false,
-          idempotentHint: false, openWorldHint: false,
-        },
+  server.registerTool(
+    "mikrotik_execute",
+    {
+      title: "Change RouterOS configuration",
+      description:
+        "Run an allowlisted RouterOS write command. Disabled unless MIKROTIK_WRITE_ENABLED=true. The caller must explicitly confirm each operation.",
+      inputSchema: {
+        command: z.string().min(3).max(200),
+        attributes: attributesSchema,
+        confirm: z.literal(true).describe("Must be true after reviewing the exact command"),
       },
-      async ({ command, attributes }) => toolResult(async () => {
-        validateHttpWrite(command, attributes, config);
-        const evidenceFingerprint = await requireHybridForWrite(command, attributes);
-        return {
-          status: "awaiting_local_administrator",
-          ...approvals.create(principalForToken(config.bearerToken), command, attributes, evidenceFingerprint),
-        };
-      }),
-    );
-
-    server.registerTool(
-      "mikrotik_commit_change",
-      {
-        title: "Apply administrator-approved RouterOS change",
-        description:
-          "Use only after the human administrator approves the exact preview locally. A one-time approval is required and the proposed command cannot be modified.",
-        inputSchema: {
-          preview_id: z.string().uuid(),
-        },
-        annotations: {
-          readOnlyHint: false, destructiveHint: true,
-          idempotentHint: false, openWorldHint: false,
-        },
+      annotations: {
+        readOnlyHint: false, destructiveHint: true,
+        idempotentHint: false, openWorldHint: true,
       },
-      async ({ preview_id }) => toolResult(async () => {
-        const taken = approvals.take(preview_id, principalForToken(config.bearerToken));
-        if (!taken.ok) throw new Error("Approval required: " + taken.reason);
-        const { command, attributes, evidenceFingerprint } = taken.change;
-        validateHttpWrite(command, attributes, config);
-        if(!evidenceFingerprint)throw new Error("Preview has no audit evidence; prepare again");
-        return await runWriteCommand(command, attributes, evidenceFingerprint);
-      }),
-    );
-  } else {
-    server.registerTool(
-      "mikrotik_execute",
-      {
-        title: "Change RouterOS configuration",
-        description:
-          "Run an allowlisted RouterOS write command. Disabled unless MIKROTIK_WRITE_ENABLED=true. The caller must explicitly confirm each operation.",
-        inputSchema: {
-          command: z.string().min(3).max(200),
-          attributes: attributesSchema,
-          confirm: z.literal(true).describe("Must be true after reviewing the exact command"),
-        },
-        annotations: {
-          readOnlyHint: false, destructiveHint: true,
-          idempotentHint: false, openWorldHint: true,
-        },
-      },
-      async ({ command, attributes }) => toolResult(() => runWriteCommand(command, attributes)),
-    );
-  }
+    },
+    async ({ command, attributes }) => toolResult(() => runWriteCommand(command, attributes)),
+  );
 
   return server;
 }

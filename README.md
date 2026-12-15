@@ -1,5 +1,3 @@
-> **ChatGPT Custom MCP:** An optional authenticated, stateless Streamable HTTP service and local terminal-approved writes are documented in [docs/chatgpt-mcp.md](docs/chatgpt-mcp.md). Codex CLI menggunakan transport stdio dengan engine audit dan panduan diagnosis yang sama.
-
 # Codex CLI untuk MikroTik RouterOS 6 dan 7
 
 MCP server lokal agar Codex CLI dapat membaca status dan, jika diaktifkan secara eksplisit, mengubah konfigurasi MikroTik. Koneksi memakai protokol RouterOS API native sehingga satu implementasi bekerja di RouterOS 6 dan 7.
@@ -131,7 +129,7 @@ Ubah `.env` lalu mulai ulang sesi Codex:
 MIKROTIK_WRITE_ENABLED=true
 ```
 
-Gate tulis kini juga mewajibkan export API baru; lihat [pengaturan Export-First](docs/export-first.md). Tool tulis stdio mewajibkan `confirm=true` pada setiap panggilan, audit gate yang membaca ulang target dan otomatisasi, serta menolak aksi di luar allowlist atau katalog perubahan yang didukung. Untuk HTTP, persetujuan administrator lokal tetap diperlukan melalui `mikrotik_prepare_change` dan `mikrotik_commit_change`; fingerprint bukti yang berubah mengharuskan preview baru. Baca [panduan audit engine](docs/audit-engine.md) sebelum mengaktifkan izin tulis. Perintah seperti reboot, shutdown, reset configuration, dan install package tidak tersedia.
+Gate tulis kini juga mewajibkan export API baru; lihat [pengaturan Export-First](docs/export-first.md). Tool tulis stdio mewajibkan `confirm=true` pada setiap panggilan, audit gate yang membaca ulang target dan otomatisasi, serta menolak aksi di luar allowlist atau katalog perubahan yang didukung. Baca [panduan audit engine](docs/audit-engine.md) sebelum mengaktifkan izin tulis. Perintah seperti reboot, shutdown, reset configuration, dan install package tidak tersedia.
 
 Contoh permintaan yang cukup spesifik:
 
@@ -190,7 +188,7 @@ Server memakai stdio untuk MCP. Jangan menulis log biasa ke stdout karena dapat 
 
 ## Batasan
 
-- Transport stdio tidak membuka port lokal. Transport HTTP opsional membuka listener loopback sesuai konfigurasinya.
+- Transport stdio tidak membuka port lokal dan tidak membutuhkan PM2.
 - API lama memakai MD5 challenge hanya untuk kompatibilitas. Keamanan transport tetap bergantung pada LAN/VPN atau API SSL.
 - Kompatibilitas login diuji otomatis dengan server tiruan. Uji terhadap perangkat fisik tetap diperlukan karena konfigurasi service, policy, dan TLS berbeda per router.
 
@@ -235,10 +233,6 @@ dan rekomendasi bersyarat. Jangan ubah konfigurasi.
 
 Katalog audit mencakup banyak menu umum RouterOS 6/7, bukan seluruh fitur atau field. Status VERIFIED menunjukkan pembacaan proyeksi menu, bukan jaminan kesehatan sistem. Snapshot tidak atomik; hasil besar dapat terpotong. Analyzer script bersifat leksikal, bukan interpreter RouterOS. Knowledge base berupa indeks lokal dan rujukan resmi, bukan sinkronisasi dokumentasi live. Lihat [panduan audit engine](docs/audit-engine.md) untuk batas data, masa berlaku snapshot, review otomatisasi dan pengamanan penulisan.
 
-## ChatGPT Custom MCP (opsional)
-
-Gunakan transport HTTP terautentikasi bila ingin menghubungkan ChatGPT. Ikuti [panduan ChatGPT MCP](docs/chatgpt-mcp.md) untuk konfigurasi token, loopback, tunnel dan persetujuan administrator. Jangan membuka port API RouterOS langsung ke internet.
-
 ## Upgrade instalasi
 
 ```bash
@@ -249,10 +243,6 @@ npm test
 npm run build
 ```
 
-Tinjau perubahan `.env.example` dan tambahkan pengaturan yang diperlukan secara manual; jangan menimpa `.env` produksi. Buka sesi Codex CLI baru agar tool terbaru dimuat. Jika memakai HTTP MCP melalui PM2, restart hanya proses terkait:
-
-```bash
-pm2 restart mikrotik-mcp-http --update-env
-```
+Tinjau perubahan `.env.example` dan tambahkan pengaturan yang diperlukan secara manual; jangan menimpa `.env` produksi. Tutup sesi Codex CLI yang lama lalu buka sesi baru dengan `codex` agar tool terbaru dimuat. Tidak diperlukan layanan MCP HTTP atau PM2.
 
 Verifikasi discovery tool dan lakukan audit tanpa perubahan konfigurasi terlebih dahulu. Export API membutuhkan opt-in file sementara; audit tanpa mutasi file menggunakan API-only dan dilaporkan parsial. Pengujian CI tidak menggantikan validasi pada router produksi.
