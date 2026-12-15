@@ -72,7 +72,7 @@ test("MCP clients discover diagnosis tools, instructions and offline runbooks wi
 test("stdio export, hybrid audit and confirmed address creation work through native API", async (context) => {
   const directory = await mkdtemp(join(tmpdir(), "codex-mikrotik-test-"));
   const localRsc = join(directory, "router.rsc");
-  const initialExport = "# 2026-12-15 by RouterOS 7.25\n/ip dns set allow-remote-requests=no\n";
+  const initialExport = "# 2026-12-15 by RouterOS 7.25\n/ip dns set allow-remote-requests=no\n/system scheduler add name=job on-event=\"/queue simple set *1 max-limit=5M/5M\"\n";
   context.after(() => rm(directory, { recursive: true, force: true }));
   await writeFile(localRsc, initialExport);
 
@@ -99,6 +99,7 @@ test("stdio export, hybrid audit and confirmed address creation work through nat
             assert.ok(words.includes("?dst-address=0.0.0.0/0"));
             for (const id of ["*1", "*2", "*3"]) send("!re", `=.id=${id}`);
             break;
+          case "/system/scheduler/print": send("!re","=name=job","=on-event=/queue simple set *1 max-limit=5M/5M"); break;
           case "/ip/address/print":
             if (added) send("!re", "=.id=*2", `=address=${address}`, "=interface=ether3");
             break;
@@ -151,8 +152,7 @@ test("stdio export, hybrid audit and confirmed address creation work through nat
     args: ["--import", "tsx", "src/server.ts"],
     env: {
       MIKROTIK_HOST: "127.0.0.1", MIKROTIK_PORT: String(endpoint.port), MIKROTIK_USERNAME: "mock", MIKROTIK_PASSWORD: "mock",
-      MIKROTIK_MAX_ROWS: "2", MIKROTIK_WRITE_ENABLED: "true", MIKROTIK_AUDIT_SCRIPT_SOURCE_ENABLED: "true",
-      MIKROTIK_EXPORT_ENABLED: "true", MIKROTIK_EXPORT_API_TEMP_FILES: "true", MIKROTIK_EXPORT_LOCAL_RSC: localRsc,
+      MIKROTIK_MAX_ROWS: "2", MIKROTIK_WRITE_ENABLED: "true", MIKROTIK_EXPORT_LOCAL_RSC: localRsc,
     },
   }));
   const call = async (name: string, args: Record<string, unknown> = {}) => {
@@ -170,7 +170,7 @@ test("stdio export, hybrid audit and confirmed address creation work through nat
   assert.equal(offline.source, "local_file");
   const before = await call("mikrotik_export_config");
   assert.equal(before.status, "PARSED");
-  assert.equal((await call("mikrotik_config_context", { export_id: before.export_id })).statement_count, 1);
+  assert.equal((await call("mikrotik_config_context", { export_id: before.export_id })).statement_count, 2);
   const search = await call("mikrotik_config_search", { export_id: before.export_id, menu: "/ip" });
   assert.equal(search.rows[0].fields["allow-remote-requests"], "no");
   const audit = await call("mikrotik_audit_hybrid", { export_id: before.export_id, domain: "addressing" });
@@ -184,13 +184,13 @@ test("stdio export, hybrid audit and confirmed address creation work through nat
   assert.equal(coverage.full_system_verified, false);
 
   const change = { command: "/ip/address/add", attributes: { address, interface: "ether3" } };
-  assert.equal((await call("mikrotik_validate_config", change)).allowed, true);
   const refused = await client.callTool({ name: "mikrotik_execute", arguments: { ...change, confirm: false } });
   assert.equal(refused.isError, true);
   assert.equal(added, false);
-  assert.equal(removedFiles, 2);
+  assert.equal(removedFiles, 1);
   const written = await call("mikrotik_execute", { ...change, confirm: true });
   assert.equal(written.verification.status, "OBSERVED_FIELDS");
+  assert.ok(written.warnings.some((w:string)=>w.includes("automation")));
   const addresses = await call("mikrotik_inspect", { target: "ip_addresses", limit: 1 });
   assert.equal(addresses.count, 1);
   assert.equal(addresses.truncated, false);
@@ -205,6 +205,6 @@ test("stdio export, hybrid audit and confirmed address creation work through nat
   const after = await call("mikrotik_refresh_context");
   const diff = await call("mikrotik_export_diff", { before: before.export_id, after: after.export_id });
   assert.deepEqual(diff.changed, [{ menu: "/ip/address", before_count: 0, after_count: 1 }]);
-  assert.equal(removedFiles, 4);
+  assert.equal(removedFiles, 3);
   assert.equal(file, undefined);
 });

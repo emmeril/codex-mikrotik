@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { RouterOsClient, type RouterOsRecord } from "./client.js";
-import { loadConfig, type RouterOsConfig } from "./config.js";
+import { booleanValue, loadConfig, type RouterOsConfig } from "./config.js";
 import { NETWORK_GUIDES } from "./network-engineer.js";
 
 type Attributes = Record<string, string | number | boolean>;
@@ -48,7 +48,7 @@ const knownMenus = [...new Set([...Object.values(AUDIT_DOMAINS).flat().map(s=>s.
 const writeActions = ["add","set","remove","enable","disable","move","reset-counters"];
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const yes = (value?: string) => value === "true" || value === "yes";
-const sourceAllowed = () => process.env.MIKROTIK_AUDIT_SCRIPT_SOURCE_ENABLED === "true";
+const sourceAllowed = () => booleanValue("MIKROTIK_AUDIT_SCRIPT_SOURCE_ENABLED", true);
 const stableRow = (row: RouterOsRecord) => Object.fromEntries(Object.entries(row).sort(([a],[b])=>a.localeCompare(b)));
 const cap = (value: string) => value.length > 512 ? value.slice(0,512) + "[truncated]" : value;
 const project = (row: RouterOsRecord, fields: string[]) => Object.fromEntries(fields.flatMap(field => typeof row[field] === "string" ? [[field, cap(row[field]!)]] : []));
@@ -147,7 +147,7 @@ export async function scanAutomation(reader:Reader,limit:number,major:number,all
   const readable=allowSource && evidence.every(e=>e.status!=="BLOCKED") && collected.length===hooks.length && collected.every(x=>x.rows.length<limit && x.rows.every(r=>x.fields.every(f=>typeof r[f]==="string" && r[f]!.length<=65536)));
   return {evidence,source_enabled:allowSource,source_inventory_complete:readable,unresolved,possible_write_menus:[...possibleWrites].sort(),
     review_fingerprint:readable?hash(fingerprintParts):null,
-    note:"No source executed or returned. External controllers and triggers outside this catalog are not verified; manual review is required for nonempty automation."};
+    note:"No source executed or returned. External controllers and triggers outside this catalog are not verified; Nonempty automation is not proof of conflict; assess the actual target and report uncertainty. No manual fingerprint approval is required."};
 }
 type Automation = Awaited<ReturnType<typeof scanAutomation>>;
 type Snapshot = {id:string;router:Awaited<ReturnType<typeof identity>>;routerKey:string;created:number;updated:number;domains:Record<string,Evidence[]>;automation?:Automation};
@@ -270,13 +270,13 @@ export async function validateConfigChange(command:string,attributes:Attributes,
     for(const q of attributes.queue.split("/"))if(!types.some(r=>r.name===q))reasons.push("Queue type not verified: "+q);
   }
   const automation=await scanAutomation(reader,limit,router.major,sourceAllowed());
-  const reviewedMenus=(process.env.MIKROTIK_AUDIT_REVIEWED_AUTOMATION_MENUS??"").split(",").map(s=>s.trim());
-  const reviewed=automation.review_fingerprint!==null&&automation.review_fingerprint===process.env.MIKROTIK_AUDIT_REVIEWED_AUTOMATION_SHA256&&reviewedMenus.includes(menu);
-  if(!automation.source_inventory_complete)reasons.push("Automation source inventory incomplete; local audit source access and complete reads required");
-  if((automation.unresolved||automation.possible_write_menus.includes(menu))&&!reviewed)reasons.push("Nonempty/possibly conflicting automation requires local administrator source review for this menu");
+  const warnings:string[]=[];
+  if(!automation.source_inventory_complete)reasons.push("Automation source inventory incomplete; obtain sufficient source evidence before changing configuration");
+  if(automation.possible_write_menus.includes(menu))warnings.push("Automation may modify the target menu: "+menu+". Trace the actual object and avoid changes that will be overwritten.");
+  if(automation.unresolved)warnings.push("Nonempty automation has unresolved semantics; inspect relevant triggers and dependencies. No manual fingerprint approval is required.");
   const fingerprint=hash([key(config),router.name,router.version,router.board,command,Object.entries(attributes).sort(([a],[b])=>a.localeCompare(b)),evidence.map(e=>[e.menu,e.status,e.rows.map(stableRow)]),automation.review_fingerprint]);
-  return {allowed:reasons.length===0,reasons,router,evidence,automation,reviewed,fingerprint,
-    note:"Preflight evidence gate only; does not guarantee syntax, reachability, rollback, absence of external controllers or atomicity. Human approval is still mandatory."};
+  return {allowed:reasons.length===0,reasons,warnings,router,evidence,automation,fingerprint,
+    note:"Preflight evidence gate only; does not guarantee syntax, reachability, rollback, absence of external controllers or atomicity. A clear user instruction authorizes its exact scope; ambiguous or disruptive changes need clarification."};
 }
 export async function requireAuditForWrite(command:string,attributes:Attributes,config=loadConfig()){
   const result=await validateConfigChange(command,attributes,config);

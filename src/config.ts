@@ -24,7 +24,7 @@ function required(name: string): string {
   return value;
 }
 
-function booleanValue(name: string, fallback: boolean): boolean {
+export function booleanValue(name: string, fallback: boolean): boolean {
   const raw = process.env[name]?.trim().toLowerCase();
   if (raw === undefined || raw === "") return fallback;
   if (["1", "true", "yes", "on"].includes(raw)) return true;

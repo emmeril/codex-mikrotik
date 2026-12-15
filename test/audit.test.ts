@@ -37,7 +37,7 @@ test("server-generated snapshot tracks actual coverage and diff",async()=>{
   assert.ok(diffSnapshots(first.audit_id,third.audit_id,config).changes.some(e=>e.menu==="/interface/bridge/port"));
   assert.throws(()=>verifyAudit(first.audit_id,{...config,host:"other"}),/expired|changed/);
 });
-test("write preflight denies unknown, dynamic, missing evidence and unreviewed automation",async()=>{
+test("write preflight denies unknown, dynamic, missing evidence",async()=>{
   assert.equal((await validateConfigChange("/system/scheduler/set",{},config,read())).allowed,false);
   const r=await validateConfigChange("/queue/simple/set",{".id":"*1",queue:"does-not-exist"},config,read({"/queue/simple":[{".id":"*1",dynamic:"true"}]}));
   assert.equal(r.allowed,false);
@@ -53,4 +53,11 @@ test("post-write verification distinguishes observed fields from unverified serv
  assert.equal(r.status,"OBSERVED_FIELDS");
  const partial=await verifyAppliedChange("/queue/simple/set",{".id":"*1","max-limit":"5M/5M"},config,undefined,read({"/queue/simple":[{".id":"*1","max-limit":"10M/10M"}]}));
  assert.equal(partial.status,"PARTIAL");
+});
+
+test("nonempty automation does not require manual fingerprints; possible target conflicts are warnings",async()=>{
+  const data={"/queue/simple":[{".id":"*1",name:"client"}],"/system/scheduler":[{name:"job","on-event":"/queue simple set *1 max-limit=5M/5M"}]};
+  const result=await validateConfigChange("/queue/simple/set",{".id":"*1","max-limit":"5M/5M"},config,read(data));
+  assert.equal(result.allowed,true);
+  assert.ok("warnings" in result && result.warnings.some(w=>w.includes("/queue/simple")));
 });

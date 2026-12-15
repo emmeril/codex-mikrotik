@@ -4,16 +4,15 @@ Static root export is the first configuration evidence for systemic audits, root
 
 ## Local setup (native RouterOS API only)
 
-Use the existing MIKROTIK_HOST, MIKROTIK_PORT, MIKROTIK_USERNAME and MIKROTIK_PASSWORD (prefer API SSL or a trusted management VPN). No SSH service, key or additional transport is needed. Native /export normally does not return the console text; this implementation creates a uniquely named temporary codex-audit-<uuid>.rsc file at the router root, reads it and removes only that exact file ID. It changes router file storage, not network configuration, and therefore needs explicit local opt-in. The account needs API/read and sufficient file/export permissions (depending on version, write/ftp/test may be necessary); do not grant sensitive or admin permissions merely to complete an audit. Do not expose API ports publicly.
+Use the existing MIKROTIK_HOST, MIKROTIK_PORT, MIKROTIK_USERNAME and MIKROTIK_PASSWORD (prefer API SSL or a trusted management VPN). No SSH service, key or additional transport is needed. Native /export normally does not return the console text; this implementation creates a uniquely named temporary codex-audit-<uuid>.rsc file at the router root, reads it and removes only that exact file ID. It changes router file storage, not network configuration, and is enabled by default. Explicit no-file requests must use API-only audit. The account needs API/read and sufficient file/export permissions (depending on version, write/ftp/test may be necessary); do not grant sensitive or admin permissions merely to complete an audit. Do not expose API ports publicly.
 
 ```dotenv
-MIKROTIK_EXPORT_ENABLED=true
-MIKROTIK_EXPORT_API_TEMP_FILES=true
-MIKROTIK_SENSITIVE_READ_ENABLED=false
-MIKROTIK_AUDIT_SCRIPT_SOURCE_ENABLED=true
+MIKROTIK_WRITE_ENABLED=true
 ```
 
-Restart MCP. Old SSH environment settings are no longer used. RouterOS 6 requests terse and hide-sensitive; 7 requests terse with sensitive fields omitted by default. Native API export flag behavior varies on old versions; verify live. RouterOS 7.13+ uses bounded /file/read chunks; older releases use /file/print contents with exact byte-size verification. Old inline size limits can prevent full export; report partial audit, never silently truncate, run scripts, or use SSH fallback. Identity/version are checked before and after. If cleanup fails, the error names only the generated file for administrator inspection. A service crash or disconnect can leave an orphan temporary file; no blanket file deletion. Do not enable file export unless authorized.
+Export, file lifecycle and dedicated source analysis default to true. Old explicit false overrides remain respected; remove them to restore defaults. Generic sensitive read defaults to false.
+
+Restart MCP. Old SSH environment settings are no longer used. RouterOS 6 requests terse and hide-sensitive; 7 requests terse with sensitive fields omitted by default. Native API export flag behavior varies on old versions; verify live. RouterOS 7.13+ uses bounded /file/read chunks; older releases use /file/print contents with exact byte-size verification. Old inline size limits can prevent full export; report partial audit, never silently truncate, run scripts, or use SSH fallback. Identity/version are checked before and after. If cleanup fails, the error names only the generated file for administrator inspection. A service crash or disconnect can leave an orphan temporary file; no blanket file deletion. Respect requests that prohibit temporary files.
 
 ## Tools
 
@@ -30,4 +29,4 @@ Limits: 4 MiB export, 12,000 statements, 60s export command, 120s chunk-loop dea
 
 ## Change gate
 
-Fresh native API export is required even if an earlier API-only preview passed. If API export or temporary file opt-in is not configured or export is partial, writes fail closed. If export includes automation statements, the local administrator must additionally review the source and scope, then set MIKROTIK_EXPORT_REVIEWED_AUTOMATION_SHA256 to the export automation_review_fingerprint and MIKROTIK_EXPORT_REVIEWED_AUTOMATION_MENUS to the exact comma-separated menu paths. Restart MCP. Do not automatically approve or copy the digest; any observed automation statement change invalidates review. The export digest is separate from the API automation review. Existing API automation review, target validation, approval and immediate read-back remain required. Codex stdio requires explicit confirmation and repeats export and API preflight at execution; it does not store a preview fingerprint. Telegram previews bind evidence and require new approval if observed configuration drifts. Concurrent change after preflight remains possible; this is not a transaction or rollback engine. Keep management access and validate after the normal automation cycle.
+Fresh native API export and automatic API preflight remain required for supported writes. If export is disabled or partial, writes fail closed. Nonempty automation and possible target-menu conflicts are returned as warnings; no manual review fingerprints or menu allowlist variables. Resolve material conflicts and unavailable evidence before writing. Codex CLI uses the clear user instruction as authorization (confirm=true) and automatically preflights and reads back the change; no duplicate preview is required. Telegram keeps its own confirmation. Concurrent changes remain possible; this is not a transaction or rollback engine.

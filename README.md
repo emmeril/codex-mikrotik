@@ -58,7 +58,18 @@ fi
 chmod 600 .env
 ```
 
-Edit `.env`, minimal isi `MIKROTIK_HOST`, `MIKROTIK_USERNAME`, dan `MIKROTIK_PASSWORD`.
+Edit `.env` menggunakan akun API yang sudah ada. Cukup enam parameter berikut; audit export dan analyzer otomatis aktif. Tidak perlu fingerprint atau akun tambahan.
+
+```dotenv
+MIKROTIK_HOST=192.168.88.1
+MIKROTIK_PORT=8728
+MIKROTIK_USERNAME=codex
+MIKROTIK_PASSWORD=ganti-dengan-password-kuat
+MIKROTIK_TLS=false
+MIKROTIK_WRITE_ENABLED=true
+```
+
+Gunakan `MIKROTIK_WRITE_ENABLED=false` bila hanya ingin audit. Export membuat dan membersihkan file sementara secara otomatis; akun API perlu izin yang sesuai. Generic sensitive read tetap nonaktif secara default. Untuk audit tanpa perubahan file sama sekali, set `MIKROTIK_EXPORT_API_TEMP_FILES=false` dan gunakan pembacaan API saja.
 
 ## 3. Daftarkan ke Codex CLI
 
@@ -110,12 +121,12 @@ Tool yang tersedia:
 | `mikrotik_knowledge` | Indeks runbook lokal dan rujukan resmi | Aktif |
 | `mikrotik_validate_config` | Preflight perubahan berdasarkan data aktual | Aktif |
 | `mikrotik_audit_verify` | Verifikasi cakupan bukti audit | Aktif |
-| `mikrotik_export_config` | Capture root export melalui API dan parsing lokal | Opt-in file API |
+| `mikrotik_export_config` | Capture root export melalui API dan parsing lokal | Aktif (file sementara) |
 | `mikrotik_parse_rsc` | Parse file offline yang dikonfigurasi administrator | Lokal |
 | `mikrotik_config_context` | Inventaris menu export dan cakupan | Aktif |
 | `mikrotik_config_search` | Cari proyeksi konfigurasi dan hook per menu | Aktif |
 | `mikrotik_export_diff` | Bandingkan dua export router yang sama | Aktif |
-| `mikrotik_refresh_context` | Ambil export baru | Opt-in file API |
+| `mikrotik_refresh_context` | Ambil export baru | Aktif (file sementara) |
 | `mikrotik_audit_hybrid` | Gabungkan export dan audit API | Aktif |
 | `mikrotik_execute` | `add`, `set`, `remove`, `enable`, `disable`, `move`, `reset-counters` | Nonaktif |
 
@@ -123,25 +134,18 @@ Alur diagnosis, contoh input tool, batas kesimpulan dan aktivasi dijelaskan dala
 
 ## Mengaktifkan perubahan konfigurasi
 
-Setelah administrator menyetujui pembuatan dan penghapusan file export sementara serta pembacaan source oleh analyzer lokal, atur `.env` dan buka sesi Codex baru.
+Cukup set `MIKROTIK_WRITE_ENABLED=true` di .env. Tidak ada approval fingerprint atau menu tambahan. Gunakan akun API yang memiliki izin yang sesuai dan buka sesi Codex baru.
 
-```dotenv
-MIKROTIK_WRITE_ENABLED=true
-MIKROTIK_EXPORT_ENABLED=true
-MIKROTIK_EXPORT_API_TEMP_FILES=true
-MIKROTIK_AUDIT_SCRIPT_SOURCE_ENABLED=true
-MIKROTIK_SENSITIVE_READ_ENABLED=false
-```
+Instruksi perubahan eksplisit dari pengguna adalah persetujuan untuk perubahan tersebut. Codex memeriksa keadaan awal, dampak, scheduler/script dan dependency, lalu memanggil `mikrotik_execute` dengan `confirm=true`. Program otomatis membaca export terbaru, memvalidasi target dan dependency, serta memeriksa hasil setelah eksekusi. Tool `mikrotik_validate_config` tetap tersedia untuk preview opsional; tidak wajib dipanggil dua kali. Permintaan audit atau rekomendasi tidak mengizinkan perubahan konfigurasi.
 
-Jalankan `mikrotik_validate_config` dengan command dan attribute yang akan dipakai. `mikrotik_execute` mengharuskan `confirm=true` setelah pengguna menyetujui perubahan. Gate mengambil export API baru dan membaca ulang target serta otomatisasi sebelum menjalankan aksi yang tercakup dalam katalog. Router dengan otomatisasi aktif dapat memerlukan peninjauan fingerprint dan menu oleh administrator. [Pengaturan Export-First](docs/export-first.md) · [Panduan audit engine](docs/audit-engine.md)
-
-Contoh permintaan yang cukup spesifik:
+Contoh:
 
 ```text
-Tambahkan address 10.10.10.1/24 ke interface ether3. Tampilkan command dan attribute persisnya, lalu minta konfirmasi saya sebelum mengeksekusi.
+Audit dan terapkan limit 5M/5M pada simple queue pelanggan X.
+Pertahankan queue lain. Verifikasi hasil setelah perubahan.
 ```
 
-Meski MCP menyediakan field konfirmasi, selalu minta Codex menunjukkan perubahan final sebelum eksekusi karena rule firewall, route, atau address yang salah dapat memutus akses ke router.
+Jika target ambigu, berisiko memutus akses, atau konflik otomatisasi material belum dipahami, selesaikan masalah tersebut sebelum menulis. Tool menolak target tidak valid, bukti material yang tidak tersedia dan aksi di luar katalog. Peringatan otomatisasi bukan jaminan bahwa script aman; jangan mengabaikan konflik. Tidak perlu mengedit .env atau menyetujui fingerprint untuk setiap menu.
 
 ## Query lanjutan
 
@@ -206,7 +210,7 @@ Audit bukan sekadar membaca satu menu. AI harus mengumpulkan bukti dari seluruh 
 
 ### Alur audit
 
-Export memakai koneksi RouterOS API yang sudah ada (tanpa SSH). Aktifkan `MIKROTIK_EXPORT_ENABLED=true` dan `MIKROTIK_EXPORT_API_TEMP_FILES=true` setelah administrator menyetujui pembuatan/penghapusan file `.rsc` sementara. RouterOS 7.13+ membaca file bertahap; versi lama hanya dapat memakai contents inline yang dibuktikan lengkap.
+Export memakai koneksi RouterOS API yang sudah ada (tanpa SSH). Export dan pembuatan/penghapusan file `.rsc` sementara aktif secara default. Override lama yang bernilai false tetap dihormati. RouterOS 7.13+ membaca file bertahap; versi lama hanya dapat memakai contents inline yang dibuktikan lengkap.
 
 Untuk audit sistem, gunakan [Export-First](docs/export-first.md) terlebih dahulu. Setelah identitas router terverifikasi, ambil `mikrotik_export_config`, telusuri semua menu dan hook melalui `mikrotik_config_search`, kemudian gunakan `mikrotik_audit_hybrid` per domain dengan export_id yang sama. Langkah API-only berikut tetap tersedia untuk bukti lokal, bukan pengganti export-first.
 
@@ -215,18 +219,11 @@ Untuk audit sistem, gunakan [Export-First](docs/export-first.md) terlebih dahulu
 3. Gunakan `mikrotik_script_audit` atau `mikrotik_scheduler_audit` untuk menelusuri scheduler, script, Netwatch dan event hook.
 4. Gunakan `mikrotik_audit_verify`, `mikrotik_dependency_map` dan bila diperlukan `mikrotik_topology` untuk mengetahui cakupan bukti dan hubungan antar konfigurasi.
 5. Periksa data yang kurang melalui query terarah, monitor dan probe sesuai kebutuhan. Nyatakan audit parsial jika masih ada celah material.
-6. Sebelum perubahan, panggil `mikrotik_validate_config` dengan command dan attribute yang tepat. Tetap minta persetujuan pengguna sebelum menjalankan perubahan.
+6. Untuk instruksi perubahan yang jelas, `mikrotik_execute` otomatis memvalidasi dan menerapkan perubahan dalam lingkup instruksi. `mikrotik_validate_config` opsional untuk preview atau rekomendasi.
 
 ### Analisis otomatisasi
 
-Untuk mengizinkan analyzer khusus membaca source secara internal, administrator dapat mengatur:
-
-```dotenv
-MIKROTIK_AUDIT_SCRIPT_SOURCE_ENABLED=true
-MIKROTIK_SENSITIVE_READ_ENABLED=false
-```
-
-Analyzer mengembalikan petunjuk struktural, bukan source mentah, dan tidak menjalankan script. Script yang tidak terbaca atau belum ditinjau tidak boleh dianggap aman. Untuk perubahan pada sistem dengan otomatisasi aktif, peninjauan administrator lokal terhadap fingerprint export dan API serta cakupan menu diperlukan sesuai [panduan audit engine](docs/audit-engine.md). Jangan menyalin fingerprint secara otomatis.
+Analyzer khusus aktif secara default, mengembalikan petunjuk struktural tanpa source mentah dan tidak menjalankan script. Pembacaan source yang tidak lengkap atau konflik material harus ditindaklanjuti; keberadaan script saja bukan alasan meminta approval fingerprint. Tidak ada pengaturan manual fingerprint/menu. Generic sensitive read tetap nonaktif secara default.
 
 ### Contoh permintaan
 
@@ -253,4 +250,4 @@ npm run build
 
 Tinjau perubahan `.env.example` dan tambahkan pengaturan yang diperlukan secara manual; jangan menimpa `.env` produksi. Tutup sesi Codex CLI yang lama lalu buka sesi baru dengan `codex` agar tool terbaru dimuat. Tidak diperlukan layanan MCP HTTP atau PM2.
 
-Verifikasi discovery tool dan lakukan audit tanpa perubahan konfigurasi terlebih dahulu. Export API membutuhkan opt-in file sementara; audit tanpa mutasi file menggunakan API-only dan dilaporkan parsial. Pengujian CI tidak menggantikan validasi pada router produksi.
+Verifikasi discovery tool dan lakukan audit tanpa perubahan konfigurasi terlebih dahulu. Export API otomatis menggunakan file sementara; audit tanpa mutasi file menggunakan API-only dan dilaporkan parsial. Hapus variabel lama MIKROTIK_*_REVIEWED_AUTOMATION_*; tidak digunakan lagi. Hapus override MIKROTIK_EXPORT_ENABLED=false, MIKROTIK_EXPORT_API_TEMP_FILES=false dan MIKROTIK_AUDIT_SCRIPT_SOURCE_ENABLED=false bila ingin default otomatis. Pengujian CI tidak menggantikan validasi pada router produksi.

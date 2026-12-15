@@ -29,7 +29,7 @@ export function createMikrotikMcpServer(): McpServer {
   const rowLimit = z.number().int().min(1).max(1000).default(128);
   for(const name of ["mikrotik_export_config","mikrotik_refresh_context"] as const){
     server.registerTool(name,{
-      description:"Capture fresh root RouterOS terse export via fixed native API temporary file lifecycle; parse locally and return only safe inventory, never raw RSC. Requires local opt-in to create/read/remove the temporary file. No SSH.",
+      description:"Capture fresh root RouterOS terse export via fixed native API temporary file lifecycle; parse locally and return only safe inventory, never raw RSC. Temporary file lifecycle is enabled by default; no SSH. Respect explicit no-file requests.",
       inputSchema:{},annotations:{...auditAnnotations,readOnlyHint:false},
     },async ()=>toolResult(()=>refreshExport()));
   }
@@ -65,7 +65,7 @@ export function createMikrotikMcpServer(): McpServer {
   for (const name of ["mikrotik_script_audit","mikrotik_scheduler_audit"] as const) {
     server.registerTool(name,{
       title:"Collect automation and script dependencies",
-      description:"Read scheduler, scripts and event hooks via fixed projections. Source opt-in is local only; return structural hints, not raw source. Both names collect the same automation domain.",
+      description:"Read scheduler, scripts and event hooks via fixed projections. Dedicated source analysis is enabled by default; return structural hints, not raw source. Both names collect the same automation domain.",
       inputSchema:{audit_id:auditId.optional(),row_limit:z.number().int().min(1).max(1000).default(128)},annotations:auditAnnotations,
     },async ({audit_id,row_limit})=>toolResult(()=>auditDomain("automation",audit_id,undefined,undefined,row_limit)));
   }
@@ -90,7 +90,7 @@ export function createMikrotikMcpServer(): McpServer {
     inputSchema:{query:z.string().min(1).max(200)},annotations:{...auditAnnotations,openWorldHint:false},
   },async ({query})=>toolResult(()=>knowledge(query)));
   server.registerTool("mikrotik_validate_config",{
-    description:"Fresh preflight of exact proposed command, target and automation; uses the locally opted-in temporary API export file lifecycle. Does not change network configuration. Blocked results cannot authorize writes; separate human approval still required.",
+    description:"Fresh preflight of exact proposed command, target and automation; uses the bounded temporary API export file lifecycle. Does not change network configuration. Optional for preview; execution automatically preflights. No manual fingerprints.",
     inputSchema:{command:z.string().min(3).max(200),attributes:attributesSchema},annotations:{...auditAnnotations,readOnlyHint:false},
   },async ({command,attributes})=>toolResult(()=>validateHybridChange(command,attributes)));
 
@@ -191,11 +191,11 @@ export function createMikrotikMcpServer(): McpServer {
     {
       title: "Change RouterOS configuration",
       description:
-        "Run an allowlisted RouterOS write command. Disabled unless MIKROTIK_WRITE_ENABLED=true. The caller must explicitly confirm each operation.",
+        "Run an allowlisted RouterOS write command. Disabled unless MIKROTIK_WRITE_ENABLED=true. For a clear user-directed change, set confirm=true without asking for repeated approval. Automatically performs fresh export, target/dependency and automation checks, then read-back. Never use for inspection-only requests.",
       inputSchema: {
         command: z.string().min(3).max(200),
         attributes: attributesSchema,
-        confirm: z.literal(true).describe("Must be true after reviewing the exact command"),
+        confirm: z.literal(true).describe("True only when the exact operation is within the user’s explicit instruction; not a second user approval"),
       },
       annotations: {
         readOnlyHint: false, destructiveHint: true,

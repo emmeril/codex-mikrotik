@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseRsc, exportInventory } from "../src/rsc.js";
-import { readTemporaryExport, reviewExportAutomation } from "../src/export-audit.js";
+import { readTemporaryExport, exportAutomationWarnings } from "../src/export-audit.js";
 import type { CommandOptions, RouterOsRecord } from "../src/client.js";
 const header="# 2026-12-15 12:00:00 by RouterOS 7.25\n";
 test("terse and compact menus, selectors, continuations and script bodies",()=>{
@@ -64,13 +64,9 @@ test("cleanup failure reports only generated filename and blocks export",async()
  await assert.rejects(readTemporaryExport(m.run,"7.25",base,async(command,options)=>{if(command==="/file/remove")throw new Error("secret");return m.run(command,options);}),/cleanup unverified/);
 });
 
-test("export automation review covers hook outside API catalog and exact menu scope",()=>{
+test("export automation reports possible target conflict without manual fingerprints",()=>{
  const r=parseRsc(header+'/custom feature add name=job on-change="/queue simple set *1 max-limit=1M/1M"\n');
  assert.ok(r.automation_review_fingerprint);
- assert.equal(reviewExportAutomation(r,"/queue/simple",{}),false);
- const env={MIKROTIK_EXPORT_REVIEWED_AUTOMATION_SHA256:r.automation_review_fingerprint!,MIKROTIK_EXPORT_REVIEWED_AUTOMATION_MENUS:"/queue/simple"};
- assert.equal(reviewExportAutomation(r,"/queue/simple",env),true);
- assert.equal(reviewExportAutomation(r,"/ip/firewall/filter",env),false);
- const changed=parseRsc(header+'/custom feature add name=job on-change="/queue simple set *1 max-limit=2M/2M"\n');
- assert.equal(reviewExportAutomation(changed,"/queue/simple",env),false);
+ assert.ok(exportAutomationWarnings(r,"/queue/simple").some(w=>w.includes("/queue/simple")));
+ assert.ok(!exportAutomationWarnings(r,"/ip/firewall/filter").some(w=>w.includes("/ip/firewall/filter")));
 });

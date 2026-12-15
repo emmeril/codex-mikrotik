@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { open } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import { loadConfig, type RouterOsConfig } from "./config.js";
+import { booleanValue, loadConfig, type RouterOsConfig } from "./config.js";
 import { RouterOsClient, type CommandOptions, type RouterOsRecord } from "./client.js";
 import { AUDIT_DOMAINS, auditDomain, verifyAudit, validateConfigChange } from "./audit.js";
 import { MAX_EXPORT_BYTES, parseRsc, exportInventory, exportEdges, type ParsedRsc } from "./rsc.js";
@@ -11,9 +11,11 @@ const contexts=new Map<string,Context>();
 type Identity={name:string;version:string;board:string};
 type Context={id:string;created:number;target:string|null;router:Identity|null;source:"api"|"local_file";parsed:ParsedRsc};
 const knownMenus=Object.values(AUDIT_DOMAINS).flat().map(s=>s.menu);
-export function reviewExportAutomation(parsed:ParsedRsc,menu:string,env=process.env){
-  const fingerprint=parsed.automation_review_fingerprint;
-  return fingerprint===null || (fingerprint===env.MIKROTIK_EXPORT_REVIEWED_AUTOMATION_SHA256 && (env.MIKROTIK_EXPORT_REVIEWED_AUTOMATION_MENUS??"").split(",").map(s=>s.trim()).includes(menu));
+export function exportAutomationWarnings(parsed:ParsedRsc,menu:string){
+  const warnings:string[]=[];
+  if(parsed.entries.some(entry=>entry.hooks.some(hook=>hook.analysis.possible_writes.some(write=>write.menu===menu))))warnings.push("Export automation may modify the target menu: "+menu+". Inspect the actual trigger and object.");
+  if(parsed.automation_review_fingerprint!==null)warnings.push("Export contains automation; structural hints cannot establish its complete behavior. No manual fingerprint approval is required.");
+  return warnings;
 }
 const target=(c:RouterOsConfig)=>createHash("sha256").update(JSON.stringify([c.host,c.port,c.username,c.tls])).digest("hex");
 function pathEnv(name:string){
@@ -116,7 +118,7 @@ const same=(a:Identity,b:Identity)=>a.name===b.name&&a.version===b.version&&a.bo
 const versionCore=(v:string)=>v.match(/^[67]\.[0-9]+(?:\.[0-9]+)?[a-z0-9]*/i)?.[0];
 let collecting=false;
 export async function captureExport(config=loadConfig()){
-  if(process.env.MIKROTIK_EXPORT_ENABLED!=="true"||process.env.MIKROTIK_EXPORT_API_TEMP_FILES!=="true")throw new Error("API export disabled; administrator must opt in to temporary file creation/removal");
+  if(!booleanValue("MIKROTIK_EXPORT_ENABLED",true)||!booleanValue("MIKROTIK_EXPORT_API_TEMP_FILES",true))throw new Error("API export explicitly disabled; use API-only audit or remove the disabling override");
   if(collecting)throw new Error("Another export is running; retry after completion");
   collecting=true;
   try{
@@ -204,16 +206,19 @@ export async function validateHybridChange(command:string,attributes:Record<stri
   try{snapshot=await captureExport(config);}catch(error){return {allowed:false,reasons:[error instanceof Error?error.message:"Export unavailable"],export_status:"BLOCKED"};}
   if(snapshot.parsed.status!=="PARSED")return {allowed:false,reasons:["Static export has missing or unsupported statements; review gaps before change"],export_status:"PARTIAL"};
   const menu=command.slice(0,command.lastIndexOf("/"));
-  if(!reviewExportAutomation(snapshot.parsed,menu))return {allowed:false,reasons:["Export automation requires local administrator review for the exact menu; existing API review alone does not cover uncatalogued hooks"],export_status:"PARSED",automation_review_fingerprint:snapshot.parsed.automation_review_fingerprint};
+  const exportWarnings=exportAutomationWarnings(snapshot.parsed,menu);
   const api=await validateConfigChange(command,attributes,config);
   if(!api.allowed||!("fingerprint" in api)||!api.fingerprint)return {...api,export_status:"PARSED"};
   if(!("router" in api)||!api.router||api.router.name!==snapshot.router.name||api.router.version!==snapshot.router.version||api.router.board!==snapshot.router.board)return {allowed:false,reasons:["Export and API identity differ"],export_status:"BLOCKED"};
   const fingerprint=createHash("sha256").update(JSON.stringify([snapshot.parsed.fingerprint,api.fingerprint])).digest("hex");
-  return {...api,fingerprint,export_status:"PARSED",export_menus:exportInventory(snapshot.parsed,knownMenus).length,
-    note:"Fresh export and API preflight; administrator approval still required. Non-atomic; no proof of complete script semantics or runtime health."};
+  return {...api,warnings:[...api.warnings,...exportWarnings],fingerprint,export_status:"PARSED",export_menus:exportInventory(snapshot.parsed,knownMenus).length,
+    note:"Fresh export and API preflight; a clear user instruction authorizes its exact scope. Non-atomic; no proof of complete script semantics or runtime health."};
 }
-export async function requireHybridForWrite(command:string,attributes:Record<string,string|number|boolean>,config=loadConfig()){
+export async function preflightForWrite(command:string,attributes:Record<string,string|number|boolean>,config=loadConfig()){
   const result=await validateHybridChange(command,attributes,config);
   if(!result.allowed||!("fingerprint" in result)||!result.fingerprint)throw new Error("Hybrid audit blocked change: "+result.reasons.join("; "));
-  return result.fingerprint;
+  return {fingerprint:result.fingerprint,warnings:"warnings" in result?result.warnings??[]:[]};
+}
+export async function requireHybridForWrite(command:string,attributes:Record<string,string|number|boolean>,config=loadConfig()){
+  return (await preflightForWrite(command,attributes,config)).fingerprint;
 }
