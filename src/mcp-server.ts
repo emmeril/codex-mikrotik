@@ -61,7 +61,7 @@ export function createMikrotikMcpServer(
 
   server.registerTool("mikrotik_guide", {
     title: "MikroTik diagnosis runbooks",
-    description: "Read a topic-specific network engineering checklist and official MikroTik references. Use for interfaces, multi-WAN/routing, firewall/NAT, VLAN, DHCP/DNS, Hotspot/PPPoE, VPN, queues or Wi-Fi. Guidance is not observed router state.",
+    description: "Read a topic-specific network engineering checklist and official MikroTik references. For system audits, root-cause diagnosis and configuration recommendations, use full_audit and automation, then read actual router evidence including scheduler/script dependencies. Also covers interfaces, routing, firewall/NAT, VLAN, DHCP/DNS, Hotspot/PPPoE, VPN, queues and Wi-Fi. Guidance is not observed router state.",
     inputSchema: {
       topic: z.enum(Object.keys(NETWORK_GUIDES) as [keyof typeof NETWORK_GUIDES, ...(keyof typeof NETWORK_GUIDES)[]]),
     },

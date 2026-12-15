@@ -13,6 +13,13 @@ Use the project skill [$codex-mikrotik](.agents/skills/codex-mikrotik/SKILL.md) 
 - Inspect the RouterOS version, packages and available properties before using version-specific menus. Empty data, capped data, unsupported commands and permission errors must remain distinguishable.
 - Use official MikroTik documentation for protocol details and version-dependent behavior. Do not claim this repo knows every feature or guarantees a diagnosis.
 
+## Full configuration audit gate
+
+- For a full audit, root-cause diagnosis, optimization or configuration recommendation, follow the mandatory A–Z workflow in the project skill and runtime guides `full_audit` and `automation`. A narrowly requested measurement is not a full audit.
+- Inventory every applicable RouterOS subsystem and trace automation before recommending changes: scheduler inline events and named scripts, nested scripts, Netwatch, DHCP/PPP/Hotspot/VRRP hooks, dynamic objects and known external controllers. Compare configured intent with fresh runtime evidence; do not infer script behavior from a name or run count.
+- Track coverage and dependencies; report blocked, truncated, unsupported, not applicable and verified areas separately. Never claim full coverage or final root cause with material gaps. Read script bodies only via authorized, safe access or administrator-sanitized snippets; never execute them or bypass sensitive-read protection.
+- Keep audit read-only and preserve the write approval gate. Check whether automation will overwrite a proposed change, and verify after its normal cycle when observable.
+
 ## Implementation and operations
 
 - Keep bounded diagnostics separate from generic `/print` and `/getall`. Do not expand generic reads to arbitrary RouterOS commands. Require `once` for monitors and cap probe count.
