@@ -8,14 +8,24 @@ type Spec = { menu: string; fields: string[]; ros?: 6 | 7 };
 type Status = "VERIFIED" | "PARTIAL" | "BLOCKED" | "NOT_APPLICABLE";
 type Evidence = { menu: string; observed_at: string; status: Status; rows: RouterOsRecord[]; reason?: string };
 type Reader = (menu: string, fields: string[], limit: number) => Promise<RouterOsRecord[]>;
+// RouterOS 6 can omit fields listed after name on objects that have no name property.
+function auditProplist(fields: string[]) {
+  return fields.includes("name") ? [...fields.filter(field => field !== "name"), "name"] : fields;
+}
 const spec = (menu: string, fields: string, ros?: 6 | 7): Spec => ({
   menu, fields: [...new Set((".id name disabled dynamic invalid " + fields).split(" ").filter(Boolean))],
   ...(ros ? { ros } : {}),
 });
+const resourceIdentity: Spec = { menu: "/system/resource", fields: ["version", "board-name", "uptime"] };
 
 // Fixed projections keep sensitive values and unbounded operational tables out of audit output.
 export const AUDIT_DOMAINS: Record<string, Spec[]> = {
-  system: [spec("/system/identity",""),spec("/system/resource","version board-name architecture-name uptime cpu cpu-count cpu-load free-memory total-memory free-hdd-space"),spec("/system/package","version"),spec("/system/clock","date time time-zone-name"),spec("/system/health","value type"),spec("/system/routerboard","model current-firmware upgrade-firmware")],
+  system: [
+    // RouterOS 6 can close the API connection when a singleton projection asks for .id.
+    { menu: "/system/identity", fields: ["name"] },
+    { ...resourceIdentity, fields: [...resourceIdentity.fields, "architecture-name", "cpu", "cpu-count", "cpu-load", "free-memory", "total-memory", "free-hdd-space"] },
+    spec("/system/package","version"),spec("/system/clock","date time time-zone-name"),spec("/system/health","value type"),spec("/system/routerboard","model current-firmware upgrade-firmware"),
+  ],
   interfaces: [spec("/interface","type default-name running mtu actual-mtu l2mtu mac-address link-downs"),spec("/interface/ethernet","default-name running speed auto-negotiation"),spec("/interface/list","include exclude"),spec("/interface/list/member","list interface"),spec("/interface/bonding","slaves mode link-monitoring")],
   switching: [spec("/interface/bridge","vlan-filtering protocol-mode igmp-snooping"),spec("/interface/bridge/port","bridge interface pvid frame-types ingress-filtering hw"),spec("/interface/bridge/vlan","bridge vlan-ids tagged untagged current-tagged current-untagged"),spec("/interface/bridge/settings","use-ip-firewall use-ip-firewall-for-vlan"),spec("/interface/vlan","interface vlan-id"),spec("/interface/ethernet/switch/port","switch vlan-mode vlan-header default-vlan-id")],
   addressing: [spec("/ip/address","address network interface actual-interface"),spec("/ip/pool","ranges next-pool"),spec("/ip/arp","address mac-address interface status"),spec("/ip/dhcp-server","interface address-pool lease-time use-radius"),spec("/ip/dhcp-server/network","address gateway dns-server"),spec("/ip/dhcp-client","interface address gateway status add-default-route default-route-distance use-peer-dns"),spec("/ip/dhcp-server/lease","address active-address mac-address status server"),spec("/ip/dns","servers dynamic-servers allow-remote-requests cache-size"),spec("/ip/dns/static","type address cname regexp match-subdomain disabled")],
@@ -110,7 +120,7 @@ export async function readAutomationSource(input:SourceInput,config=loadConfig()
   const query=input.selector===undefined?"":"?"+input.selector_field+"="+input.selector;
   const fetch=reader??(async(menu,proplist,query)=>{
     const client=new RouterOsClient(config);
-    try{await client.connect();const reply=await client.commandReply(menu+"/print",{proplist,queries:query?[query]:[],limit:query?2:128,maxReplyBytes:256*1024,totalTimeoutMs:15000});
+    try{await client.connect();const reply=await client.commandReply(menu+"/print",{proplist:auditProplist(proplist),queries:query?[query]:[],limit:query?2:128,maxReplyBytes:256*1024,totalTimeoutMs:15000});
       if(query&&reply.truncated)throw new Error("Automation selector is not unique");return reply.rows;
     }finally{client.close();}
   });
@@ -140,7 +150,7 @@ function makeReader(config: RouterOsConfig): Reader {
   return async (menu, fields, limit) => {
     if(Date.now()>=deadline)throw new Error("Audit collection deadline exceeded");
     const client = new RouterOsClient({...config, connectTimeoutMs:Math.min(config.connectTimeoutMs,4000),commandTimeoutMs:Math.min(config.commandTimeoutMs,5000)});
-    try { await client.connect(); return await client.command(menu+"/print",{proplist:fields,limit,maxReplyBytes:512*1024,totalTimeoutMs:Math.max(1,Math.min(5000,deadline-Date.now()))}); }
+    try { await client.connect(); return await client.command(menu+"/print",{proplist:auditProplist(fields),limit,maxReplyBytes:512*1024,totalTimeoutMs:Math.max(1,Math.min(5000,deadline-Date.now()))}); }
     finally {client.close();}
   };
 }
@@ -156,8 +166,10 @@ async function scan(reader: Reader, s: Spec, limit: number, major: number): Prom
   const observed_at = new Date().toISOString();
   if (s.ros && major!==s.ros) return {menu:s.menu,observed_at,status:"NOT_APPLICABLE",rows:[],reason:"Version-specific alternative"};
   try {
-    const raw = await reader(s.menu,s.fields,limit);
-    const rows = raw.map(row=>project(row,s.fields));
+    // The RouterOS 6 resource print can also disconnect on an explicit cpu projection.
+    const fields = major === 6 && s.menu === resourceIdentity.menu ? s.fields.filter(field => field !== "cpu") : s.fields;
+    const raw = await reader(s.menu,fields,limit);
+    const rows = raw.map(row=>project(row,fields));
     let partial = raw.length>=limit || rows.some(row=>Object.values(row).some(v=>String(v).endsWith("[truncated]")));
     while(Buffer.byteLength(JSON.stringify(rows))>128*1024){rows.pop();partial=true;}
     return {menu:s.menu,observed_at,status:partial?"PARTIAL":"VERIFIED",rows,
@@ -168,7 +180,7 @@ async function scan(reader: Reader, s: Spec, limit: number, major: number): Prom
 }
 async function identity(reader: Reader, limit: number) {
   const a=await scan(reader,AUDIT_DOMAINS.system![0]!,limit,0);
-  const b=await scan(reader,AUDIT_DOMAINS.system![1]!,limit,0);
+  const b=await scan(reader,resourceIdentity,limit,0);
   const name=a.rows[0]?.name, version=b.rows[0]?.version;
   const major=Number(version?.match(/^\d+/)?.[0]);
   if (!name || !version || ![6,7].includes(major)) throw new Error("Audit identity unavailable: identity="+(a.reason??a.status)+", resource="+(b.reason??b.status)+"; retry targeted API identity/resource reads");

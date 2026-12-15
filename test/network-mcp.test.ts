@@ -213,7 +213,7 @@ test("stdio export, hybrid audit and confirmed address creation work through nat
   assert.equal(file, undefined);
 });
 
-test("API-first enables exact DHCP client even when export is disabled; no file command is sent",async(context)=>{
+test("RouterOS 6 API-first audits singleton identity and enables an exact DHCP client without export",async(context)=>{
   let enabled=false;
   const calls:string[]=[];
   const sockets=new Set<import("node:net").Socket>();
@@ -226,9 +226,19 @@ test("API-first enables exact DHCP client even when export is disabled; no file 
       while(true){
         const sentence=await reader.readSentence().catch(()=>null);if(!sentence)break;
         const [command,...words]=sentence;calls.push(command??"");
-        if(command==="/system/identity/print")send("!re","=name=Monse-fixture");
-        else if(command==="/system/resource/print")send("!re","=version=7.25.3","=board-name=fixture");
+        if(command==="/system/identity/print"||command==="/system/resource/print"){
+          const fields = words.find(word => word.startsWith("=.proplist="))?.slice("=.proplist=".length).split(",");
+          if(fields?.includes(".id") || (command==="/system/resource/print" && fields?.includes("cpu"))){socket.destroy();break;}
+          if(command==="/system/identity/print")send("!re","=name=Monse-fixture");
+          else send("!re","=version=6.49.24","=board-name=fixture");
+        }
         else if(command==="/ip/dhcp-client/print")send("!re","=.id=*4","=interface=ether4","=disabled="+String(!enabled),"=script=/ip route set *2 disabled=no","=status="+(enabled?"bound":"stopped"));
+        else if(command==="/ip/firewall/mangle/print"){
+          const fields = words.find(word => word.startsWith("=.proplist="))?.slice("=.proplist=".length).split(",") ?? [];
+          const exposesRule = !fields.includes("name") || fields.indexOf("name") > fields.indexOf("chain");
+          send("!re", "=.id=*115", ...(exposesRule ? ["=chain=forward", "=action=mark-packet", "=dynamic=true"] : []));
+          send("!re", "=.id=*112", ...(exposesRule ? ["=chain=forward", "=action=mark-packet", "=dynamic=false"] : []));
+        }
         else if(command==="/ip/dhcp-client/enable"&&words.includes("=.id=*4"))enabled=true;
         else if(command==="/export"||command?.startsWith("/file/"))send("!trap","=message=file operations forbidden");
         send("!done");
@@ -245,6 +255,15 @@ test("API-first enables exact DHCP client even when export is disabled; no file 
   }}));
   assert.equal(client.getServerVersion()?.version,"0.3.1");
   const denied=await client.callTool({name:"mikrotik_export_config",arguments:{}});assert.equal(denied.isError,true);
+  const audit=await client.callTool({name:"mikrotik_full_audit",arguments:{domain:"system"}});
+  assert.equal(audit.isError??false,false,JSON.stringify(audit.content));
+  const { evidence } = JSON.parse((audit.content as Array<{text:string}>)[0]!.text);
+  assert.equal(evidence.find((entry: {menu:string}) => entry.menu === "/system/resource")?.status, "VERIFIED");
+  const move = await client.callTool({name:"mikrotik_validate_config",arguments:{command:"/ip/firewall/mangle/move",attributes:{".id":"*115",destination:"*112"}}});
+  assert.equal(move.isError??false,false,JSON.stringify(move.content));
+  const preflight = JSON.parse((move.content as Array<{text:string}>)[0]!.text);
+  assert.equal(preflight.allowed, false);
+  assert.match(preflight.reasons.join(" "), /Dynamic or invalid target/);
   const result=await client.callTool({name:"mikrotik_execute",arguments:{command:"/ip/dhcp-client/enable",attributes:{".id":"*4"},confirm:true}});
   assert.equal(result.isError??false,false,JSON.stringify(result.content));
   assert.equal(enabled,true);
