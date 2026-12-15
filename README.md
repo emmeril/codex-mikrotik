@@ -200,6 +200,8 @@ Audit bukan sekadar membaca satu menu. AI harus mengumpulkan bukti dari seluruh 
 
 ### Alur audit
 
+Export memakai koneksi RouterOS API yang sudah ada (tanpa SSH). Aktifkan `MIKROTIK_EXPORT_ENABLED=true` dan `MIKROTIK_EXPORT_API_TEMP_FILES=true` setelah administrator menyetujui pembuatan/penghapusan file `.rsc` sementara. RouterOS 7.13+ membaca file bertahap; versi lama hanya dapat memakai contents inline yang dibuktikan lengkap.
+
 Untuk audit sistem, gunakan [Export-First](docs/export-first.md) terlebih dahulu. Setelah identitas router terverifikasi, ambil `mikrotik_export_config`, telusuri semua menu dan hook melalui `mikrotik_config_search`, kemudian gunakan `mikrotik_audit_hybrid` per domain dengan export_id yang sama. Langkah API-only berikut tetap tersedia untuk bukti lokal, bukan pengganti export-first.
 
 1. Mulai `mikrotik_full_audit` dengan `domain=system` untuk memverifikasi identitas dan versi router.
@@ -223,7 +225,7 @@ Analyzer mengembalikan petunjuk struktural, bukan source mentah, dan tidak menja
 ### Contoh permintaan
 
 ```text
-Audit konfigurasi MikroTik A-Z secara read-only. Telusuri scheduler,
+Audit konfigurasi MikroTik A-Z tanpa mengubah konfigurasi jaringan. Telusuri scheduler,
 script, Netwatch, event hook, queue, firewall dan routing. Laporkan
 bukti aktual, hubungan antar konfigurasi, cakupan yang belum diperiksa
 dan rekomendasi bersyarat. Jangan ubah konfigurasi.
@@ -253,4 +255,4 @@ Tinjau perubahan `.env.example` dan tambahkan pengaturan yang diperlukan secara 
 pm2 restart mikrotik-mcp-http --update-env
 ```
 
-Verifikasi discovery tool dan lakukan audit read-only terlebih dahulu. Pengujian CI tidak menggantikan validasi pada router produksi.
+Verifikasi discovery tool dan lakukan audit tanpa perubahan konfigurasi terlebih dahulu. Export API membutuhkan opt-in file sementara; audit tanpa mutasi file menggunakan API-only dan dilaporkan parsial. Pengujian CI tidak menggantikan validasi pada router produksi.

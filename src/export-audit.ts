@@ -43,10 +43,12 @@ export async function readTemporaryExport(run:ExportCommand,version:string,base:
     createdId=file[".id"];
     const size=Number(file.size);
     if(!Number.isSafeInteger(size)||size<=0||size>MAX_EXPORT_BYTES)throw new Error("Export size missing or outside byte budget");
+    const deadline=Date.now()+120000;
     const [major,minor]=version.split(".").map(Number);
     if(major===7&&minor!==undefined&&minor>=13){
       let offset=0;const chunks:string[]=[];
       while(offset<size){
+        if(Date.now()>=deadline)throw new Error("Export read deadline exceeded");
         const rows=await run("/file/read",{...bounded,attributes:{file:name,offset,"chunk-size":Math.min(32768,size-offset)},maxReplyBytes:131072});
         const chunk=rows.length===1?rows[0]?.data:undefined;
         if(typeof chunk!=="string"||!chunk||chunk.includes("\ufffd"))throw new Error("Chunk missing or invalid UTF-8; full export cannot be verified");
@@ -65,7 +67,7 @@ export async function readTemporaryExport(run:ExportCommand,version:string,base:
     if(after?.[".id"]!==createdId||Number(after?.size)!==size||Buffer.byteLength(text)!==size)throw new Error("Temporary export file changed or incomplete");
   }catch(error){
     // Router replies can contain arbitrary data; do not return their raw messages.
-    const safe=error instanceof Error&&/^(Export did not|Export size|Chunk missing|Unexpected export|Legacy API inline|Temporary export file changed)/.test(error.message);
+    const safe=error instanceof Error&&/^(Export did not|Export size|Export read deadline|Chunk missing|Unexpected export|Legacy API inline|Temporary export file changed)/.test(error.message);
     failure=safe?(error as Error).message:"API export/read failed; verify RouterOS version, policy and connectivity";
   }finally{
     try{

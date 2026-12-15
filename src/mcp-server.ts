@@ -98,7 +98,7 @@ export function createMikrotikMcpServer(
     inputSchema:{query:z.string().min(1).max(200)},annotations:{...auditAnnotations,openWorldHint:false},
   },async ({query})=>toolResult(()=>knowledge(query)));
   server.registerTool("mikrotik_validate_config",{
-    description:"Fresh read-only preflight of exact proposed command, target and automation. Blocked results cannot authorize writes; separate human approval still required.",
+    description:"Fresh preflight of exact proposed command, target and automation; uses the locally opted-in temporary API export file lifecycle. Does not change network configuration. Blocked results cannot authorize writes; separate human approval still required.",
     inputSchema:{command:z.string().min(3).max(200),attributes:attributesSchema},annotations:{...auditAnnotations,readOnlyHint:false},
   },async ({command,attributes})=>toolResult(()=>validateHybridChange(command,attributes)));
 

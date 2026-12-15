@@ -1,6 +1,6 @@
 # Audit engine A–Z
 
-The nine API-oriented read-only MCP tools work in stdio, HTTP and Telegram via the shared read-only tool list. They supplement, not replace, packet-path diagnostics and the official RouterOS documentation.
+The nine API-oriented audit tools work in stdio, HTTP and Telegram via the shared read and maintenance tool lists. Configuration preflight also uses an opted-in temporary API export file; it is not strictly read-only. They supplement, not replace, packet-path diagnostics and the official RouterOS documentation.
 
 1. For systemic audits first follow [Export-First](export-first.md). For API-only evidence, call mikrotik_full_audit with domain=system. Retain audit_id and scan every domain listed in coverage (one domain per call). The script/scheduler aliases scan automation and can reuse the ID.
 2. Call mikrotik_audit_verify, mikrotik_topology and mikrotik_dependency_map. Read missing evidence with approved bounded queries; do not invent results. Compare independent snapshots with mikrotik_config_diff (only common verified projections).

@@ -3,7 +3,7 @@ import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createMikrotikMcpServer } from "../src/mcp-server.js";
-import { READ_ONLY_TOOL_NAMES } from "../src/network-engineer.js";
+import { READ_ONLY_TOOL_NAMES, AUDIT_MAINTENANCE_TOOL_NAMES } from "../src/network-engineer.js";
 
 test("MCP clients discover diagnosis tools, instructions and offline runbooks without router credentials", async (context) => {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -51,8 +51,11 @@ test("MCP clients discover diagnosis tools, instructions and offline runbooks wi
   assert.match(String(resource.contents[0]?.text), /bukan internet sehat/);
   const offline = await client.callTool({ name: "mikrotik_knowledge", arguments: { query: "scheduler" } });
   assert.ok(!offline.isError);
-  const exportTool=tools.find(t=>t.name==="mikrotik_export_config");
-  assert.ok(exportTool?.annotations?.readOnlyHint);
+  for(const name of AUDIT_MAINTENANCE_TOOL_NAMES){
+    const tool=tools.find(t=>t.name===name);
+    assert.ok(tool,name);
+    assert.equal(tool.annotations?.readOnlyHint,false);
+  }
   const invalid = await client.callTool({ name: "mikrotik_ping", arguments: { address: "192.0.2.1", count: 100 } });
   assert.equal(invalid.isError, true);
 });
