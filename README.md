@@ -189,7 +189,7 @@ npm run build
 
 Server memakai stdio untuk MCP. Jangan menulis log biasa ke stdout karena dapat merusak framing JSON-RPC; diagnostik server ditulis ke stderr.
 
-Tes integrasi mencocokkan daftar tool di atas dengan discovery MCP dan menjalankan export, audit hybrid, serta preflight dan eksekusi terkonfirmasi lewat stdio ke router tiruan.
+Tes integrasi mencocokkan daftar tool di atas dengan discovery MCP dan menjalankan semua tool melalui stdio ke router tiruan. Tes memeriksa hasil pembacaan, probe, audit, preflight, eksekusi terkonfirmasi, serta siklus pembuatan dan penghapusan file export.
 
 ## Pemecahan masalah
 

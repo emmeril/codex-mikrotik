@@ -4,39 +4,51 @@ import { booleanValue, loadConfig, type RouterOsConfig } from "./config.js";
 import { NETWORK_GUIDES } from "./network-engineer.js";
 
 type Attributes = Record<string, string | number | boolean>;
-type Spec = { menu: string; fields: string[]; ros?: 6 | 7 };
+type Spec = { menu: string; fields: string[]; fields6?: string[]; ros?: 6 | 7 };
 type Status = "VERIFIED" | "PARTIAL" | "BLOCKED" | "NOT_APPLICABLE";
 type Evidence = { menu: string; observed_at: string; status: Status; rows: RouterOsRecord[]; reason?: string };
 type Reader = (menu: string, fields: string[], limit: number) => Promise<RouterOsRecord[]>;
-// RouterOS 6 can omit fields listed after name on objects that have no name property.
-function auditProplist(fields: string[]) {
-  return fields.includes("name") ? [...fields.filter(field => field !== "name"), "name"] : fields;
+const netwatchCoreFields = [".id", "host", "disabled", "interval", "status", "timeout", "up-script", "down-script", "test-script"];
+function auditProplist(menu: string, fields: string[]) {
+  // RouterOS 6 can omit properties after the first unsupported name in a projection.
+  const ordered = fields.includes("name") ? [...fields.filter(field => field !== "name"), "name"] : fields;
+  if (menu !== "/tool/netwatch") return ordered;
+  return [...netwatchCoreFields.filter(field => ordered.includes(field)), ...ordered.filter(field => !netwatchCoreFields.includes(field))];
 }
 const spec = (menu: string, fields: string, ros?: 6 | 7): Spec => ({
   menu, fields: [...new Set((".id name disabled dynamic invalid " + fields).split(" ").filter(Boolean))],
   ...(ros ? { ros } : {}),
 });
+const legacyList = (menu: string, fields: string, named = false): Spec => ({
+  ...spec(menu, fields), fields6: [".id", ...(named ? ["name"] : []), ...fields.split(" ")],
+});
+// RouterOS can drop singleton fields when asked for list-only properties.
+const singleton = (menu: string, fields: string): Spec => ({ menu, fields: fields.split(" ") });
 const resourceIdentity: Spec = { menu: "/system/resource", fields: ["version", "board-name", "uptime"] };
+const resourceFields = [...resourceIdentity.fields, "architecture-name", "cpu-count", "cpu-load", "free-memory", "total-memory", "free-hdd-space"];
 
 // Fixed projections keep sensitive values and unbounded operational tables out of audit output.
 export const AUDIT_DOMAINS: Record<string, Spec[]> = {
   system: [
     // RouterOS 6 can close the API connection when a singleton projection asks for .id.
     { menu: "/system/identity", fields: ["name"] },
-    { ...resourceIdentity, fields: [...resourceIdentity.fields, "architecture-name", "cpu", "cpu-count", "cpu-load", "free-memory", "total-memory", "free-hdd-space"] },
-    spec("/system/package","version"),spec("/system/clock","date time time-zone-name"),spec("/system/health","value type"),spec("/system/routerboard","model current-firmware upgrade-firmware"),
+    { ...resourceIdentity, fields: [...resourceFields, "cpu"], fields6: resourceFields },
+    { menu: "/system/package", fields: [".id", "disabled", "version", "name"] },
+    singleton("/system/clock", "date time time-zone-name"),
+    { menu: "/system/health", fields: [".id", "name", "type", "value"], fields6: ["voltage", "temperature", "cpu-temperature"] },
+    singleton("/system/routerboard", "model current-firmware upgrade-firmware"),
   ],
-  interfaces: [spec("/interface","type default-name running mtu actual-mtu l2mtu mac-address link-downs"),spec("/interface/ethernet","default-name running speed auto-negotiation"),spec("/interface/list","include exclude"),spec("/interface/list/member","list interface"),spec("/interface/bonding","slaves mode link-monitoring")],
-  switching: [spec("/interface/bridge","vlan-filtering protocol-mode igmp-snooping"),spec("/interface/bridge/port","bridge interface pvid frame-types ingress-filtering hw"),spec("/interface/bridge/vlan","bridge vlan-ids tagged untagged current-tagged current-untagged"),spec("/interface/bridge/settings","use-ip-firewall use-ip-firewall-for-vlan"),spec("/interface/vlan","interface vlan-id"),spec("/interface/ethernet/switch/port","switch vlan-mode vlan-header default-vlan-id")],
-  addressing: [spec("/ip/address","address network interface actual-interface"),spec("/ip/pool","ranges next-pool"),spec("/ip/arp","address mac-address interface status"),spec("/ip/dhcp-server","interface address-pool lease-time use-radius"),spec("/ip/dhcp-server/network","address gateway dns-server"),spec("/ip/dhcp-client","interface address gateway status add-default-route default-route-distance use-peer-dns"),spec("/ip/dhcp-server/lease","address active-address mac-address status server"),spec("/ip/dns","servers dynamic-servers allow-remote-requests cache-size"),spec("/ip/dns/static","type address cname regexp match-subdomain disabled")],
+  interfaces: [spec("/interface","type default-name running mtu actual-mtu l2mtu mac-address link-downs"),spec("/interface/ethernet","default-name running speed auto-negotiation"),legacyList("/interface/list","include exclude",true),spec("/interface/list/member","list interface"),spec("/interface/bonding","slaves mode link-monitoring")],
+  switching: [spec("/interface/bridge","vlan-filtering protocol-mode igmp-snooping"),spec("/interface/bridge/port","bridge interface pvid frame-types ingress-filtering hw"),spec("/interface/bridge/vlan","bridge vlan-ids tagged untagged current-tagged current-untagged"),singleton("/interface/bridge/settings","use-ip-firewall use-ip-firewall-for-vlan"),spec("/interface/vlan","interface vlan-id"),legacyList("/interface/ethernet/switch/port","switch vlan-mode vlan-header default-vlan-id",true)],
+  addressing: [spec("/ip/address","address network interface actual-interface"),legacyList("/ip/pool","ranges next-pool",true),spec("/ip/arp","address mac-address interface status"),spec("/ip/dhcp-server","interface address-pool lease-time use-radius"),legacyList("/ip/dhcp-server/network","address gateway dns-server"),spec("/ip/dhcp-client","interface address gateway status add-default-route default-route-distance use-peer-dns"),spec("/ip/dhcp-server/lease","address active-address mac-address status server"),singleton("/ip/dns","servers dynamic-servers allow-remote-requests cache-size"),spec("/ip/dns/static","type address cname regexp match-subdomain disabled")],
   routing: [spec("/ip/route","dst-address gateway immediate-gw active distance routing-table routing-mark check-gateway scope target-scope"),spec("/routing/table","fib",7),spec("/routing/rule","src-address dst-address interface routing-mark action table",7),spec("/ip/route/rule","src-address dst-address interface routing-mark action table",6),spec("/ip/vrf","interfaces",7),spec("/ip/route/vrf","interfaces routing-mark",6)],
   dynamic_routing: [spec("/routing/ospf/instance","router-id routing-table version"),spec("/routing/ospf/neighbor","router-id address state interface"),spec("/routing/bgp/session","remote.address remote.as local.as established",7),spec("/routing/bgp/peer","remote-address remote-as state",6),spec("/routing/bgp/connection","remote.address remote.as local.role routing-table",7),spec("/routing/bfd/session","remote-address state interface",7)],
-  firewall: [spec("/ip/firewall/filter","chain action protocol src-address dst-address src-address-list dst-address-list in-interface out-interface in-interface-list out-interface-list src-port dst-port connection-state connection-mark packet-mark routing-mark jump-target log"),spec("/ip/firewall/nat","chain action protocol src-address dst-address src-address-list dst-address-list in-interface out-interface in-interface-list out-interface-list src-port dst-port to-addresses to-ports"),spec("/ip/firewall/mangle","chain action protocol src-address dst-address src-address-list dst-address-list in-interface out-interface in-interface-list out-interface-list src-port dst-port connection-mark packet-mark routing-mark new-connection-mark new-packet-mark new-routing-mark passthrough per-connection-classifier jump-target"),spec("/ip/firewall/raw","chain action protocol src-address dst-address src-address-list dst-address-list in-interface out-interface jump-target"),spec("/ip/firewall/address-list","list address timeout"),spec("/ip/firewall/connection/tracking","enabled tcp-established-timeout udp-timeout")],
-  queues: [spec("/queue/simple","target parent packet-marks queue priority max-limit limit-at burst-limit burst-threshold burst-time"),spec("/queue/tree","parent packet-mark queue priority max-limit limit-at burst-limit burst-threshold burst-time"),spec("/queue/type","kind pcq-rate pcq-classifier pcq-limit pcq-total-limit sfq-allot sfq-perturb"),spec("/queue/interface","interface queue")],
-  hotspot_ppp: [spec("/ip/hotspot","interface address-pool profile"),spec("/ip/hotspot/profile","hotspot-address dns-name login-by use-radius"),spec("/ip/hotspot/user/profile","address-pool rate-limit shared-users"),spec("/ip/hotspot/active","address server uptime"),spec("/ip/hotspot/ip-binding","address to-address type server"),spec("/interface/pppoe-server/server","interface service-name default-profile max-mtu max-mru"),spec("/ppp/profile","local-address remote-address rate-limit only-one use-encryption"),spec("/ppp/active","address service uptime"),spec("/radius","service address authentication-port accounting-port")],
-  vpn: [spec("/interface/wireguard","listen-port mtu running",7),spec("/interface/wireguard/peers","interface allowed-address endpoint-address endpoint-port last-handshake",7),spec("/ip/ipsec/peer","address exchange-mode profile passive"),spec("/ip/ipsec/policy","src-address dst-address tunnel action peer proposal"),spec("/interface/ovpn-server/server","enabled port protocol default-profile"),spec("/interface/l2tp-server/server","enabled default-profile use-ipsec"),spec("/interface/gre","local-address remote-address running"),spec("/interface/eoip","local-address remote-address tunnel-id running")],
+  firewall: [spec("/ip/firewall/filter","chain action protocol src-address dst-address src-address-list dst-address-list in-interface out-interface in-interface-list out-interface-list src-port dst-port connection-state connection-mark packet-mark routing-mark jump-target log"),spec("/ip/firewall/nat","chain action protocol src-address dst-address src-address-list dst-address-list in-interface out-interface in-interface-list out-interface-list src-port dst-port to-addresses to-ports"),spec("/ip/firewall/mangle","chain action protocol src-address dst-address src-address-list dst-address-list in-interface out-interface in-interface-list out-interface-list src-port dst-port connection-mark packet-mark routing-mark new-connection-mark new-packet-mark new-routing-mark passthrough per-connection-classifier jump-target"),spec("/ip/firewall/raw","chain action protocol src-address dst-address src-address-list dst-address-list in-interface out-interface jump-target"),spec("/ip/firewall/address-list","list address timeout"),singleton("/ip/firewall/connection/tracking","enabled tcp-established-timeout udp-timeout")],
+  queues: [spec("/queue/simple","target parent packet-marks queue priority max-limit limit-at burst-limit burst-threshold burst-time"),spec("/queue/tree","parent packet-mark queue priority max-limit limit-at burst-limit burst-threshold burst-time"),legacyList("/queue/type","kind pcq-rate pcq-classifier pcq-limit pcq-total-limit sfq-allot sfq-perturb",true),legacyList("/queue/interface","interface queue")],
+  hotspot_ppp: [spec("/ip/hotspot","interface address-pool profile"),spec("/ip/hotspot/profile","hotspot-address dns-name login-by use-radius"),spec("/ip/hotspot/user/profile","address-pool rate-limit shared-users"),spec("/ip/hotspot/active","address server uptime"),spec("/ip/hotspot/ip-binding","address to-address type server"),spec("/interface/pppoe-server/server","interface service-name default-profile max-mtu max-mru"),legacyList("/ppp/profile","local-address remote-address rate-limit only-one use-encryption",true),spec("/ppp/active","address service uptime"),spec("/radius","service address authentication-port accounting-port")],
+  vpn: [spec("/interface/wireguard","listen-port mtu running",7),spec("/interface/wireguard/peers","interface allowed-address endpoint-address endpoint-port last-handshake",7),spec("/ip/ipsec/peer","address exchange-mode profile passive"),spec("/ip/ipsec/policy","src-address dst-address tunnel action peer proposal"),singleton("/interface/ovpn-server/server","enabled port default-profile protocol"),singleton("/interface/l2tp-server/server","enabled default-profile use-ipsec"),spec("/interface/gre","local-address remote-address running"),spec("/interface/eoip","local-address remote-address tunnel-id running")],
   ipv6: [spec("/ipv6/address","address interface advertise"),spec("/ipv6/route","dst-address gateway distance active routing-table"),spec("/ipv6/nd","interface ra-interval advertise-dns"),spec("/ipv6/neighbor","address interface status"),spec("/ipv6/dhcp-client","interface status pool-name prefix"),spec("/ipv6/firewall/filter","chain action protocol src-address dst-address in-interface out-interface jump-target"),spec("/ipv6/firewall/raw","chain action protocol src-address dst-address"),spec("/ipv6/firewall/mangle","chain action protocol new-routing-mark new-packet-mark"),spec("/ipv6/firewall/address-list","list address timeout")],
-  management: [spec("/ip/service","port address vrf"),spec("/user/group","policy"),spec("/user","group address"),spec("/user/aaa","use-radius accounting"),spec("/ip/neighbor/discovery-settings","discover-interface-list"),spec("/tool/mac-server","allowed-interface-list"),spec("/tool/mac-server/mac-winbox","allowed-interface-list"),spec("/snmp","enabled trap-version")],
+  management: [spec("/ip/service","port address vrf"),spec("/user/group","policy"),spec("/user","group address"),spec("/user/aaa","use-radius accounting"),singleton("/ip/neighbor/discovery-settings","discover-interface-list"),singleton("/tool/mac-server","allowed-interface-list"),singleton("/tool/mac-server/mac-winbox","allowed-interface-list"),singleton("/snmp","enabled trap-version")],
   wireless: [spec("/interface/wifi","running configuration.mode configuration.ssid",7),spec("/interface/wifiwave2","running configuration.mode configuration.ssid",7),spec("/interface/wireless","running mode ssid frequency band channel-width"),spec("/caps-man/interface","running configuration master-interface"),spec("/interface/lte","running mtu")],
   other: [spec("/mpls/interface","interface mpls-mtu"),spec("/routing/pimsm/interface-template","interfaces",7),spec("/container","status interface root-dir",7),spec("/interface/vrrp","interface vrid priority running"),spec("/system/logging","topics action"),spec("/tool/traffic-monitor","interface traffic threshold trigger")],
 };
@@ -120,7 +132,7 @@ export async function readAutomationSource(input:SourceInput,config=loadConfig()
   const query=input.selector===undefined?"":"?"+input.selector_field+"="+input.selector;
   const fetch=reader??(async(menu,proplist,query)=>{
     const client=new RouterOsClient(config);
-    try{await client.connect();const reply=await client.commandReply(menu+"/print",{proplist:auditProplist(proplist),queries:query?[query]:[],limit:query?2:128,maxReplyBytes:256*1024,totalTimeoutMs:15000});
+    try{await client.connect();const reply=await client.commandReply(menu+"/print",{proplist:auditProplist(menu,proplist),queries:query?[query]:[],limit:query?2:128,maxReplyBytes:256*1024,totalTimeoutMs:15000});
       if(query&&reply.truncated)throw new Error("Automation selector is not unique");return reply.rows;
     }finally{client.close();}
   });
@@ -150,7 +162,7 @@ function makeReader(config: RouterOsConfig): Reader {
   return async (menu, fields, limit) => {
     if(Date.now()>=deadline)throw new Error("Audit collection deadline exceeded");
     const client = new RouterOsClient({...config, connectTimeoutMs:Math.min(config.connectTimeoutMs,4000),commandTimeoutMs:Math.min(config.commandTimeoutMs,5000)});
-    try { await client.connect(); return await client.command(menu+"/print",{proplist:auditProplist(fields),limit,maxReplyBytes:512*1024,totalTimeoutMs:Math.max(1,Math.min(5000,deadline-Date.now()))}); }
+    try { await client.connect(); return await client.command(menu+"/print",{proplist:auditProplist(menu,fields),limit,maxReplyBytes:512*1024,totalTimeoutMs:Math.max(1,Math.min(5000,deadline-Date.now()))}); }
     finally {client.close();}
   };
 }
@@ -166,14 +178,15 @@ async function scan(reader: Reader, s: Spec, limit: number, major: number): Prom
   const observed_at = new Date().toISOString();
   if (s.ros && major!==s.ros) return {menu:s.menu,observed_at,status:"NOT_APPLICABLE",rows:[],reason:"Version-specific alternative"};
   try {
-    // The RouterOS 6 resource print can also disconnect on an explicit cpu projection.
-    const fields = major === 6 && s.menu === resourceIdentity.menu ? s.fields.filter(field => field !== "cpu") : s.fields;
+    const fields = major === 6 ? s.fields6 ?? s.fields : s.fields;
     const raw = await reader(s.menu,fields,limit);
     const rows = raw.map(row=>project(row,fields));
+    const missing = rows.some(row => Object.keys(row).every(field => field === ".id"));
     let partial = raw.length>=limit || rows.some(row=>Object.values(row).some(v=>String(v).endsWith("[truncated]")));
     while(Buffer.byteLength(JSON.stringify(rows))>128*1024){rows.pop();partial=true;}
-    return {menu:s.menu,observed_at,status:partial?"PARTIAL":"VERIFIED",rows,
-      ...(partial?{reason:"Row or field cap reached; completeness not established"}:{})};
+    const reason = partial ? "Row or field cap reached; completeness not established"
+      : missing ? "API returned a row without projected data fields" : undefined;
+    return {menu:s.menu,observed_at,status:reason?"PARTIAL":"VERIFIED",rows,...(reason?{reason}:{})};
   } catch(error) {
     return {menu:s.menu,observed_at,status:"BLOCKED",rows:[],reason:auditReadError(error)};
   }

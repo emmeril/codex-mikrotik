@@ -37,6 +37,12 @@ test("server-generated snapshot tracks actual coverage and diff",async()=>{
   assert.ok(diffSnapshots(first.audit_id,third.audit_id,config).changes.some(e=>e.menu==="/interface/bridge/port"));
   assert.throws(()=>verifyAudit(first.audit_id,{...config,host:"other"}),/expired|changed/);
 });
+
+test("audit marks an ID-only response partial when requested properties are missing", async () => {
+  const audit = await auditDomain("firewall", undefined, config, read({"/ip/firewall/mangle": [{".id":"*1"}]}));
+  const firewall = audit.coverage.find(domain => domain.domain === "firewall");
+  assert.equal(firewall?.menus.find(menu => menu.menu === "/ip/firewall/mangle")?.status, "PARTIAL");
+});
 test("write preflight denies unknown, dynamic, missing evidence",async()=>{
   assert.equal((await validateConfigChange("/system/scheduler/set",{},config,read())).allowed,false);
   const r=await validateConfigChange("/queue/simple/set",{".id":"*1",queue:"does-not-exist"},config,read({"/queue/simple":[{".id":"*1",dynamic:"true"}]}));
