@@ -136,7 +136,7 @@ Alur diagnosis, contoh input tool, batas kesimpulan dan aktivasi dijelaskan dala
 
 Cukup set `MIKROTIK_WRITE_ENABLED=true` di .env. Tidak ada approval fingerprint atau menu tambahan. Gunakan akun API yang memiliki izin yang sesuai dan buka sesi Codex baru.
 
-Instruksi perubahan eksplisit dari pengguna adalah persetujuan untuk perubahan tersebut. Codex memeriksa keadaan awal, dampak, scheduler/script dan dependency, lalu memanggil `mikrotik_execute` dengan `confirm=true`. Program otomatis membaca export terbaru, memvalidasi target dan dependency, serta memeriksa hasil setelah eksekusi. Tool `mikrotik_validate_config` tetap tersedia untuk preview opsional; tidak wajib dipanggil dua kali. Permintaan audit atau rekomendasi tidak mengizinkan perubahan konfigurasi.
+Instruksi perubahan eksplisit dari pengguna adalah persetujuan untuk perubahan tersebut. Codex memeriksa keadaan awal, dampak, scheduler/script dan dependency, lalu memanggil `mikrotik_execute` dengan `confirm=true`. Program memakai konteks export jika tersedia dan otomatis membaca ulang target serta dependency lewat API, lalu memeriksa hasil. Export gagal/parsial bukan penghalang global; lanjutkan bila bukti target dan dependency material cukup. Tool `mikrotik_validate_config` tetap tersedia untuk preview opsional; tidak wajib dipanggil dua kali. Permintaan audit atau rekomendasi tidak mengizinkan perubahan konfigurasi.
 
 Contoh:
 
@@ -145,7 +145,7 @@ Audit dan terapkan limit 5M/5M pada simple queue pelanggan X.
 Pertahankan queue lain. Verifikasi hasil setelah perubahan.
 ```
 
-Jika target ambigu, berisiko memutus akses, atau konflik otomatisasi material belum dipahami, selesaikan masalah tersebut sebelum menulis. Tool menolak target tidak valid, bukti material yang tidak tersedia dan aksi di luar katalog. Peringatan otomatisasi bukan jaminan bahwa script aman; jangan mengabaikan konflik. Tidak perlu mengedit .env atau menyetujui fingerprint untuk setiap menu.
+Jika target ambigu, berisiko memutus akses, atau konflik otomatisasi material belum dipahami, selesaikan masalah tersebut sebelum menulis. Tool menolak target tidak valid/tidak terverifikasi dan aksi di luar katalog; gap dependency lain dilaporkan sebagai peringatan yang harus dinilai relevansinya. Peringatan otomatisasi bukan jaminan bahwa script aman; jangan mengabaikan konflik. Tidak perlu mengedit .env atau menyetujui fingerprint untuk setiap menu.
 
 ## Query lanjutan
 
@@ -212,7 +212,7 @@ Audit bukan sekadar membaca satu menu. AI harus mengumpulkan bukti dari seluruh 
 
 Export memakai koneksi RouterOS API yang sudah ada (tanpa SSH). Export dan pembuatan/penghapusan file `.rsc` sementara aktif secara default. Override lama yang bernilai false tetap dihormati. RouterOS 7.13+ membaca file bertahap; versi lama hanya dapat memakai contents inline yang dibuktikan lengkap.
 
-Untuk audit sistem, gunakan [Export-First](docs/export-first.md) terlebih dahulu. Setelah identitas router terverifikasi, ambil `mikrotik_export_config`, telusuri semua menu dan hook melalui `mikrotik_config_search`, kemudian gunakan `mikrotik_audit_hybrid` per domain dengan export_id yang sama. Langkah API-only berikut tetap tersedia untuk bukti lokal, bukan pengganti export-first.
+Untuk audit sistem, gunakan [Export-First](docs/export-first.md) terlebih dahulu. Setelah identitas router terverifikasi, coba sekali `mikrotik_export_config`, telusuri semua menu dan hook melalui `mikrotik_config_search`, kemudian gunakan `mikrotik_audit_hybrid` per domain dengan export_id yang sama. Jika export gagal, lanjutkan dengan API-only berikut; tidak perlu mengulang export atau menghentikan semua perubahan yang bukti targetnya cukup.
 
 1. Mulai `mikrotik_full_audit` dengan `domain=system` untuk memverifikasi identitas dan versi router.
 2. Gunakan `audit_id` yang sama untuk setiap domain pada daftar coverage, termasuk interface, switching, addressing, routing, firewall, queues, Hotspot/PPP, VPN, IPv6, management, wireless, fitur tambahan dan automation.
@@ -236,7 +236,7 @@ dan rekomendasi bersyarat. Jangan ubah konfigurasi.
 
 ### Batasan bukti
 
-Katalog audit mencakup banyak menu umum RouterOS 6/7, bukan seluruh fitur atau field. Status VERIFIED menunjukkan pembacaan proyeksi menu, bukan jaminan kesehatan sistem. Snapshot tidak atomik; hasil besar dapat terpotong. Analyzer script bersifat leksikal, bukan interpreter RouterOS. Knowledge base berupa indeks lokal dan rujukan resmi, bukan sinkronisasi dokumentasi live. Lihat [panduan audit engine](docs/audit-engine.md) untuk batas data, masa berlaku snapshot, review otomatisasi dan pengamanan penulisan.
+Katalog audit mencakup banyak menu umum RouterOS 6/7, bukan seluruh fitur atau field. Status VERIFIED menunjukkan pembacaan proyeksi menu, bukan jaminan kesehatan sistem. Snapshot tidak atomik; hasil besar dapat terpotong. Analyzer script bersifat leksikal, bukan interpreter RouterOS. Knowledge base berupa indeks lokal dan rujukan resmi, bukan sinkronisasi dokumentasi live. Lihat [panduan audit engine](docs/audit-engine.md) untuk batas data, masa berlaku snapshot, analisis otomatisasi dan pengamanan penulisan.
 
 ## Upgrade instalasi
 

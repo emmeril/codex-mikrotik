@@ -113,14 +113,14 @@ test("stdio export, hybrid audit and confirmed address creation work through nat
             break;
           }
           case "/file/print":
-            if (file && words.includes(`?name=${file.name}`)) send("!re", "=.id=*1", `=name=${file.name}`, `=size=${Buffer.byteLength(file.contents)}`);
+            if (file && words.includes(`?name=${file.name}`)) send("!re", "=.id=opaque-file-id", `=name=${file.name}`, `=size=${Buffer.byteLength(file.contents)}`);
             break;
           case "/file/read":
             assert.ok(file && words.includes(`=file=${file.name}`) && words.includes("=offset=0"));
             result = [`=data=${file.contents}`];
             break;
           case "/file/remove":
-            assert.ok(file && words.includes("=.id=*1"));
+            assert.ok(file && words.includes(`=.id=${file.name}`));
             file = undefined;
             removedFiles++;
             break;
@@ -205,6 +205,6 @@ test("stdio export, hybrid audit and confirmed address creation work through nat
   const after = await call("mikrotik_refresh_context");
   const diff = await call("mikrotik_export_diff", { before: before.export_id, after: after.export_id });
   assert.deepEqual(diff.changed, [{ menu: "/ip/address", before_count: 0, after_count: 1 }]);
-  assert.equal(removedFiles, 3);
+  assert.equal(removedFiles, 2);
   assert.equal(file, undefined);
 });

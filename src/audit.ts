@@ -245,15 +245,17 @@ export async function validateConfigChange(command:string,attributes:Attributes,
   if(!["queues","firewall","routing","addressing","interfaces","switching"].includes(selected[0]))return {allowed:false,reasons:["High-risk or unsupported change; use local administrator workflow"],evidence:[],automation:null};
   const limit=Math.min(config.maxRows,512),router=await identity(reader,Math.max(2,limit));
   const relevant=[selected[1].find(s=>s.menu===menu)!,...(
+    menu==="/ip/dhcp-client"?[...AUDIT_DOMAINS.interfaces!.filter(s=>s.menu==="/interface"),...AUDIT_DOMAINS.routing!,...AUDIT_DOMAINS.firewall!.filter(s=>s.menu==="/ip/firewall/mangle"||s.menu==="/ip/firewall/nat")]:
     selected[0]==="queues"?[...AUDIT_DOMAINS.queues!,...AUDIT_DOMAINS.firewall!.filter(s=>s.menu==="/ip/firewall/filter"||s.menu==="/ip/firewall/mangle")]:
     selected[0]==="firewall"?AUDIT_DOMAINS.firewall!:
     selected[0]==="routing"?[...AUDIT_DOMAINS.routing!,...AUDIT_DOMAINS.firewall!.filter(s=>s.menu==="/ip/firewall/mangle"||s.menu==="/ip/firewall/nat")]:
     selected[0]==="switching"?AUDIT_DOMAINS.switching!:selected[1])];
   const evidence:Evidence[]=[];
   for(const s of new Map(relevant.map(s=>[s.menu,s])).values())evidence.push(await scan(reader,s,limit,router.major));
-  for(const e of evidence)if(e.status!=="VERIFIED"&&e.status!=="NOT_APPLICABLE")reasons.push("Missing complete projected evidence: "+e.menu);
+  const warnings:string[]=[];
+  for(const e of evidence)if(e.menu!==menu&&e.status!=="VERIFIED"&&e.status!=="NOT_APPLICABLE")warnings.push("Dependency evidence incomplete: "+e.menu+". Assess relevance to this exact change.");
   const target=evidence.find(e=>e.menu===menu);
-  if(target?.status!=="VERIFIED")reasons.push("Target menu not verified");
+  if(target?.status!=="VERIFIED")reasons.push("Target menu not verified: "+menu);
   if(Object.keys(attributes).some(k=>/^(source|script|lease-script|on-.+|.+-script|password|secret|private-key|token|passphrase|copy-from)$/i.test(k)))reasons.push("Sensitive, event-hook or copy-from attributes require local administrator workflow");
   if(Object.hasOwn(attributes,".id")&&Object.hasOwn(attributes,"numbers"))reasons.push("Conflicting selectors .id and numbers");
   if(action!=="add"){
@@ -270,13 +272,12 @@ export async function validateConfigChange(command:string,attributes:Attributes,
     for(const q of attributes.queue.split("/"))if(!types.some(r=>r.name===q))reasons.push("Queue type not verified: "+q);
   }
   const automation=await scanAutomation(reader,limit,router.major,sourceAllowed());
-  const warnings:string[]=[];
-  if(!automation.source_inventory_complete)reasons.push("Automation source inventory incomplete; obtain sufficient source evidence before changing configuration");
+  if(!automation.source_inventory_complete)warnings.push("Automation source inventory incomplete; inspect relevant triggers and avoid claiming automation behavior is verified.");
   if(automation.possible_write_menus.includes(menu))warnings.push("Automation may modify the target menu: "+menu+". Trace the actual object and avoid changes that will be overwritten.");
   if(automation.unresolved)warnings.push("Nonempty automation has unresolved semantics; inspect relevant triggers and dependencies. No manual fingerprint approval is required.");
   const fingerprint=hash([key(config),router.name,router.version,router.board,command,Object.entries(attributes).sort(([a],[b])=>a.localeCompare(b)),evidence.map(e=>[e.menu,e.status,e.rows.map(stableRow)]),automation.review_fingerprint]);
   return {allowed:reasons.length===0,reasons,warnings,router,evidence,automation,fingerprint,
-    note:"Preflight evidence gate only; does not guarantee syntax, reachability, rollback, absence of external controllers or atomicity. A clear user instruction authorizes its exact scope; ambiguous or disruptive changes need clarification."};
+    note:"Exact target and material checks are mandatory; unrelated incomplete domains and lexical automation hints are warnings, not blanket denials. Verify any material dependency before writing. No guarantee of syntax, reachability or atomicity."};
 }
 export async function requireAuditForWrite(command:string,attributes:Attributes,config=loadConfig()){
   const result=await validateConfigChange(command,attributes,config);

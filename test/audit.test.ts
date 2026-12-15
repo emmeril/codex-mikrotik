@@ -44,7 +44,7 @@ test("write preflight denies unknown, dynamic, missing evidence",async()=>{
   assert.ok(r.reasons.some(x=>x.includes("Dynamic")));
   assert.ok(r.reasons.some(x=>x.includes("Queue type")));
   const blocked=await validateConfigChange("/queue/simple/set",{".id":"*1"},config,async(menu,fields)=>{if(menu==="/ip/firewall/filter")throw new Error("denied");return read()(menu,fields);});
-  assert.ok(blocked.reasons.some(x=>x.includes("/ip/firewall/filter")));
+  assert.ok("warnings" in blocked && blocked.warnings.some(x=>x.includes("/ip/firewall/filter")));
 });
 test("knowledge is an offline reference index",()=>{assert.ok(knowledge("scheduler").matches.length);assert.match(knowledge("scheduler").official_manual,/manual.mikrotik.com/);});
 
@@ -60,4 +60,17 @@ test("nonempty automation does not require manual fingerprints; possible target 
   const result=await validateConfigChange("/queue/simple/set",{".id":"*1","max-limit":"5M/5M"},config,read(data));
   assert.equal(result.allowed,true);
   assert.ok("warnings" in result && result.warnings.some(w=>w.includes("/queue/simple")));
+});
+
+test("DHCP enable uses verified target despite unrelated unavailable menu",async()=>{
+ const data={"/ip/dhcp-client":[{".id":"*4",interface:"ether4",disabled:"true",script:"/ip route set *2 disabled=no"}]};
+ const reader=async(menu:string,fields:string[])=>{
+  if(menu==="/tool/traffic-monitor"||menu==="/routing/rule")throw new Error("unsupported");
+  return read(data)(menu,fields);
+ };
+ const result=await validateConfigChange("/ip/dhcp-client/enable",{".id":"*4"},config,reader);
+ assert.equal(result.allowed,true);
+ assert.ok("warnings" in result && result.warnings.some(w=>w.includes("/routing/rule")));
+ assert.ok("warnings" in result && result.warnings.some(w=>w.includes("inventory incomplete")));
+ assert.equal((await validateConfigChange("/ip/dhcp-client/enable",{".id":"*9"},config,reader)).allowed,false);
 });

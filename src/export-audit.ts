@@ -25,7 +25,6 @@ function pathEnv(name:string){
 }
 type ExportCommand = (command:string,options:CommandOptions)=>Promise<RouterOsRecord[]>;
 const validName=/^codex-audit-[0-9a-f]{32}$/;
-const validId=/^\*[0-9a-f]+$/i;
 const bounded={limit:2,maxReplyBytes:MAX_EXPORT_BYTES+65536,totalTimeoutMs:15000};
 const exportEncoding = "latin1" as const;
 class ExportReadError extends Error {}
@@ -40,20 +39,19 @@ function decodeExport(data: Buffer): string {
 
 async function findFile(run:ExportCommand,name:string){
   const rows=await run("/file/print",{...bounded,queries:["?name="+name],proplist:[".id","name","size"]});
-  if(rows.length>1||rows.some(r=>r.name!==name||!validId.test(r[".id"]??"")))throw new Error("Temporary export file identity ambiguous");
+  if(rows.length>1||rows.some(r=>r.name!==name))throw new ExportReadError("Temporary export file name is ambiguous");
   return rows[0];
 }
 export async function readTemporaryExport(run:ExportCommand,version:string,base:string,cleanupRun:ExportCommand=run){
   if(!validName.test(base)||!/^[67]\./.test(version))throw new Error("Invalid internal export name or version");
   const name=base+".rsc";
   if(await findFile(run,name))throw new Error("Temporary export filename already exists");
-  let text:string|undefined, failure:string|undefined,createdId:string|undefined;
+  let text:string|undefined, failure:string|undefined;
   try{
     const attributes:Record<string,string>={file:base,terse:"",...(version.startsWith("6.")?{"hide-sensitive":""}:{})};
     await run("/export",{attributes,limit:1,maxReplyBytes:65536,totalTimeoutMs:60000});
     const file=await findFile(run,name);
     if(!file)throw new ExportReadError("Export did not create the expected file");
-    createdId=file[".id"];
     const size=Number(file.size);
     if(!Number.isSafeInteger(size)||size<=0||size>MAX_EXPORT_BYTES)throw new ExportReadError("Export size missing or outside byte budget");
     const deadline=Date.now()+120000;
@@ -74,11 +72,11 @@ export async function readTemporaryExport(run:ExportCommand,version:string,base:
     }else{
       const rows=await run("/file/print",{...bounded,queries:["?name="+name],proplist:[".id","name","contents"],replyEncoding:exportEncoding});
       const row=rows.length===1?rows[0]:undefined;
-      if(row?.name!==name||row[".id"]!==createdId||row.contents?.length!==size)throw new ExportReadError("Legacy API inline contents unavailable or truncated; full export not supported for this file size");
+      if(row?.name!==name||row.contents?.length!==size)throw new ExportReadError("Legacy API inline contents unavailable or truncated; full export not supported for this file size");
       data = Buffer.from(row.contents, exportEncoding);
     }
     const after=await findFile(run,name);
-    if(after?.[".id"]!==createdId||Number(after?.size)!==size)throw new ExportReadError("Temporary export file changed or incomplete");
+    if(!after||Number(after.size)!==size)throw new ExportReadError("Temporary export file changed or incomplete");
     text = decodeExport(data);
   }catch(error){
     failure=error instanceof ExportReadError?error.message:"API export/read failed; verify RouterOS version, policy and connectivity";
@@ -86,8 +84,11 @@ export async function readTemporaryExport(run:ExportCommand,version:string,base:
     try{
       const file=await findFile(cleanupRun,name);
       if(file){
-        if(createdId&&file[".id"]!==createdId)throw new Error("Export file ID changed");
-        await cleanupRun("/file/remove",{...bounded,attributes:{".id":file[".id"]!}});
+        // API accepts an exact name for named objects; do not assume file IDs have a hex format or persist across connections.
+        try{await cleanupRun("/file/remove",{...bounded,attributes:{".id":name}});}
+        catch{
+          if(await findFile(cleanupRun,name))await cleanupRun("/file/remove",{...bounded,attributes:{numbers:name}});
+        }
         if(await findFile(cleanupRun,name))throw new Error("Export file still exists");
       }
     }catch{throw new Error("Temporary export cleanup unverified; administrator inspect exact file "+name+" and remove only if it belongs to this audit");}
@@ -99,6 +100,7 @@ function apiRunner(config:RouterOsConfig):ExportCommand{
   return async(command,options)=>{
     const client=new RouterOsClient({...config,connectTimeoutMs:Math.min(config.connectTimeoutMs,8000),commandTimeoutMs:command==="/export"?60000:15000});
     try{await client.connect();const reply=await client.commandReply(command,options);
+      if(reply.truncated)throw new ExportReadError("API export reply truncated");
       if(command==="/file/read"&&reply.rows.length===0&&typeof reply.done.data==="string")return [reply.done];
       return reply.rows;
     }finally{client.close();}
@@ -202,17 +204,18 @@ export function hybridVerify(exportId:string,auditId:string){
   return {export:summary(c),api,full_system_verified:false,export_edges_count:exportEdges(c.parsed).length,note:"Coverage is evidence only; additional targeted reads, script review and runtime probes remain necessary."};
 }
 export async function validateHybridChange(command:string,attributes:Record<string,string|number|boolean>,config=loadConfig()){
-  let snapshot:Awaited<ReturnType<typeof captureExport>>;
-  try{snapshot=await captureExport(config);}catch(error){return {allowed:false,reasons:[error instanceof Error?error.message:"Export unavailable"],export_status:"BLOCKED"};}
-  if(snapshot.parsed.status!=="PARSED")return {allowed:false,reasons:["Static export has missing or unsupported statements; review gaps before change"],export_status:"PARTIAL"};
-  const menu=command.slice(0,command.lastIndexOf("/"));
-  const exportWarnings=exportAutomationWarnings(snapshot.parsed,menu);
+  // A write needs fresh target evidence, not a second full file export for every rule.
   const api=await validateConfigChange(command,attributes,config);
-  if(!api.allowed||!("fingerprint" in api)||!api.fingerprint)return {...api,export_status:"PARSED"};
-  if(!("router" in api)||!api.router||api.router.name!==snapshot.router.name||api.router.version!==snapshot.router.version||api.router.board!==snapshot.router.board)return {allowed:false,reasons:["Export and API identity differ"],export_status:"BLOCKED"};
-  const fingerprint=createHash("sha256").update(JSON.stringify([snapshot.parsed.fingerprint,api.fingerprint])).digest("hex");
-  return {...api,warnings:[...api.warnings,...exportWarnings],fingerprint,export_status:"PARSED",export_menus:exportInventory(snapshot.parsed,knownMenus).length,
-    note:"Fresh export and API preflight; a clear user instruction authorizes its exact scope. Non-atomic; no proof of complete script semantics or runtime health."};
+  if(!api.allowed||!("fingerprint" in api)||!api.fingerprint)return {...api,export_status:"NOT_REQUIRED"};
+  const menu=command.slice(0,command.lastIndexOf("/"));
+  const cached=[...contexts.values()].reverse().find(c=>c.source==="api"&&c.target===target(config)&&Date.now()-c.created<=ttl);
+  const matches=!!cached?.router&&"router" in api&&!!api.router&&cached.router.name===api.router.name&&cached.router.version===api.router.version&&cached.router.board===api.router.board;
+  const exportStatus=matches&&cached?cached.parsed.status:"UNAVAILABLE";
+  const warnings=[...api.warnings,...(matches&&cached?exportAutomationWarnings(cached.parsed,menu):[])];
+  if(exportStatus!=="PARSED")warnings.push("Full export unavailable or partial; proceeding only on fresh validated API target evidence. Do not claim a complete audit.");
+  else warnings.push("Export context is from the current session; fresh API evidence takes precedence.");
+  return {...api,warnings,export_status:exportStatus,
+    note:"Live API preflight; export is supplementary context, not a global write prerequisite. Explicit user scope, target validation and read-back remain required. Non-atomic."};
 }
 export async function preflightForWrite(command:string,attributes:Record<string,string|number|boolean>,config=loadConfig()){
   const result=await validateHybridChange(command,attributes,config);

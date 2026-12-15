@@ -32,4 +32,4 @@ Use the project skill [$codex-mikrotik](.agents/skills/codex-mikrotik/SKILL.md) 
 
 - Use the programmatic audit tools in `src/audit.ts` for catalog evidence, automation and preflight. Do not bypass validation to make a change pass. See `docs/audit-engine.md` for limits and automatic automation warnings.
 
-- Use Export-First hybrid audit for systemic diagnosis. Read `docs/export-first.md`; no raw RSC in model context, no import/execution. Fresh native API export plus live API preflight is mandatory for supported writes.
+- Use Export-First hybrid audit for systemic diagnosis. Read `docs/export-first.md`; no raw RSC in model context, no import/execution. Attempt native API export once for systemic context; on failure continue with API evidence and disclose partial coverage. Fresh API target preflight is mandatory for writes; no repeated export requirement.

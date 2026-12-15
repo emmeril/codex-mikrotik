@@ -90,7 +90,7 @@ export function createMikrotikMcpServer(): McpServer {
     inputSchema:{query:z.string().min(1).max(200)},annotations:{...auditAnnotations,openWorldHint:false},
   },async ({query})=>toolResult(()=>knowledge(query)));
   server.registerTool("mikrotik_validate_config",{
-    description:"Fresh preflight of exact proposed command, target and automation; uses the bounded temporary API export file lifecycle. Does not change network configuration. Optional for preview; execution automatically preflights. No manual fingerprints.",
+    description:"Fresh preflight of exact proposed command, target and automation; uses fresh API reads; available export context is supplementary. Does not change network configuration. Optional for preview; execution automatically preflights. No manual fingerprints.",
     inputSchema:{command:z.string().min(3).max(200),attributes:attributesSchema},annotations:{...auditAnnotations,readOnlyHint:false},
   },async ({command,attributes})=>toolResult(()=>validateHybridChange(command,attributes)));
 
@@ -191,7 +191,7 @@ export function createMikrotikMcpServer(): McpServer {
     {
       title: "Change RouterOS configuration",
       description:
-        "Run an allowlisted RouterOS write command. Disabled unless MIKROTIK_WRITE_ENABLED=true. For a clear user-directed change, set confirm=true without asking for repeated approval. Automatically performs fresh export, target/dependency and automation checks, then read-back. Never use for inspection-only requests.",
+        "Run an allowlisted RouterOS write command. Disabled unless MIKROTIK_WRITE_ENABLED=true. For a clear user-directed change, set confirm=true without asking for repeated approval. Automatically performs fresh API target/dependency and automation checks, then read-back. Export failure does not block an otherwise verified target. Never use for inspection-only requests.",
       inputSchema: {
         command: z.string().min(3).max(200),
         attributes: attributesSchema,
