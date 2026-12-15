@@ -37,8 +37,8 @@ export function createMikrotikMcpServer(
   const rowLimit = z.number().int().min(1).max(1000).default(128);
   for(const name of ["mikrotik_export_config","mikrotik_refresh_context"] as const){
     server.registerTool(name,{
-      description:"Capture fresh root RouterOS terse export via fixed SSH command; parse locally and return only safe inventory, never raw RSC. Requires local pinned SSH configuration.",
-      inputSchema:{},annotations:auditAnnotations,
+      description:"Capture fresh root RouterOS terse export via fixed native API temporary file lifecycle; parse locally and return only safe inventory, never raw RSC. Requires local opt-in to create/read/remove the temporary file. No SSH.",
+      inputSchema:{},annotations:{...auditAnnotations,readOnlyHint:false},
     },async ()=>toolResult(()=>refreshExport()));
   }
   server.registerTool("mikrotik_parse_rsc",{
@@ -99,7 +99,7 @@ export function createMikrotikMcpServer(
   },async ({query})=>toolResult(()=>knowledge(query)));
   server.registerTool("mikrotik_validate_config",{
     description:"Fresh read-only preflight of exact proposed command, target and automation. Blocked results cannot authorize writes; separate human approval still required.",
-    inputSchema:{command:z.string().min(3).max(200),attributes:attributesSchema},annotations:auditAnnotations,
+    inputSchema:{command:z.string().min(3).max(200),attributes:attributesSchema},annotations:{...auditAnnotations,readOnlyHint:false},
   },async ({command,attributes})=>toolResult(()=>validateHybridChange(command,attributes)));
 
   const interfacesSchema = z.array(z.string().min(1).max(100)).min(1).max(16)
@@ -208,7 +208,7 @@ export function createMikrotikMcpServer(
           attributes: attributesSchema,
         },
         annotations: {
-          readOnlyHint: true, destructiveHint: false,
+          readOnlyHint: false, destructiveHint: false,
           idempotentHint: false, openWorldHint: false,
         },
       },

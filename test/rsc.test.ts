@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseRsc, exportInventory } from "../src/rsc.js";
-import { sshArguments, reviewExportAutomation } from "../src/export-audit.js";
-import type { RouterOsConfig } from "../src/config.js";
+import { readTemporaryExport, reviewExportAutomation } from "../src/export-audit.js";
+import type { CommandOptions, RouterOsRecord } from "../src/client.js";
 const header="# 2026-12-15 12:00:00 by RouterOS 7.25\n";
 test("terse and compact menus, selectors, continuations and script bodies",()=>{
  const r=parseRsc(header+'/interface bridge add name=bridge vlan-filtering=yes\n/queue simple\nadd name=client target=10.0.0.2/32 \\\n max-limit=5M/5M\n/system scheduler add name=job on-event="/queue simple set *1 max-limit=10M/10M; :local token \\"DO_NOT_LEAK\\""\n/ip firewall filter set [ find default=yes ] disabled=yes\n');
@@ -28,17 +28,38 @@ test("fingerprint ignores date comments but changes on withheld field changes",(
  const c=parseRsc(header+"/ip dns set allow-remote-requests=yes comment=second\n");
  assert.equal(a.fingerprint,b.fingerprint);assert.notEqual(a.fingerprint,c.fingerprint);
 });
-test("SSH command is fixed, host key pinned, no shell arguments from caller",()=>{
- const names=["MIKROTIK_EXPORT_SSH_USER","MIKROTIK_EXPORT_SSH_KEY","MIKROTIK_EXPORT_SSH_KNOWN_HOSTS","MIKROTIK_EXPORT_SSH_PORT"];
- const previous=Object.fromEntries(names.map(n=>[n,process.env[n]]));
- try{
-  process.env.MIKROTIK_EXPORT_SSH_USER="audit";process.env.MIKROTIK_EXPORT_SSH_KEY="/test/key";process.env.MIKROTIK_EXPORT_SSH_KNOWN_HOSTS="/test/known";process.env.MIKROTIK_EXPORT_SSH_PORT="22";
-  const config={host:"192.0.2.1"} as RouterOsConfig;
-  assert.equal(sshArguments(config,"export",6).at(-1),"/export terse hide-sensitive");
-  const args=sshArguments(config,"export",7);
-  assert.equal(args.at(-1),"/export terse");assert.ok(args.includes("StrictHostKeyChecking=yes"));
-  assert.throws(()=>sshArguments({...config,host:"-oProxyCommand=evil"},"export",7),/host/);
- }finally{for(const n of names){if(previous[n]===undefined)delete process.env[n];else process.env[n]=previous[n];}}
+const base="codex-audit-"+"a".repeat(32);
+const name=base+".rsc";
+function mockExport(content:string,failRead=false){
+ const calls:string[]=[];let file=false;
+ const run=async(command:string,options:CommandOptions):Promise<RouterOsRecord[]>=>{
+  calls.push(command);
+  if(command==="/export"){assert.equal(options.attributes?.file,base);assert.equal(options.attributes?.terse,"");assert.ok(!Object.hasOwn(options.attributes??{},"show-sensitive"));file=true;return [];}
+  if(command==="/file/print"){assert.deepEqual(options.queries,["?name="+name]);return file?[{".id":"*A",name,size:String(Buffer.byteLength(content)),...(options.proplist?.includes("contents")?{contents:failRead?"short":content}:{})}]:[];}
+  if(command==="/file/read"){assert.equal(options.attributes?.file,name);if(failRead)throw new Error("secret error");const offset=Number(options.attributes?.offset),length=Number(options.attributes?.["chunk-size"]);return [{data:content.slice(offset,offset+length)}];}
+  if(command==="/file/remove"){assert.equal(options.attributes?.[".id"],"*A");file=false;return [];}
+  throw new Error("unexpected command");
+ };
+ return {run,calls,exists:()=>file};
+}
+test("API export uses bounded chunks and cleans exact file",async()=>{
+ const body=header+"/ip dns set allow-remote-requests=yes\n"+"#".repeat(40000);
+ const m=mockExport(body);
+ assert.equal(await readTemporaryExport(m.run,"7.25",base),body);
+ assert.equal(m.calls.filter(c=>c==="/file/read").length,2);assert.equal(m.exists(),false);
+});
+test("legacy API verifies inline size and removes file on read failure",async()=>{
+ const body=header+"/ip dns set allow-remote-requests=yes\n";
+ const m=mockExport(body);
+ assert.equal(await readTemporaryExport(m.run,"6.49.18",base),body);assert.equal(m.exists(),false);
+ const bad=mockExport(body,true);
+ await assert.rejects(readTemporaryExport(bad.run,"6.49.18",base),/truncated/);assert.equal(bad.exists(),false);
+ const newer=mockExport(body,true);
+ await assert.rejects(readTemporaryExport(newer.run,"7.25",base),/API export\/read failed/);assert.equal(newer.exists(),false);
+});
+test("cleanup failure reports only generated filename and blocks export",async()=>{
+ const m=mockExport(header+"/ip dns set allow-remote-requests=yes\n");
+ await assert.rejects(readTemporaryExport(m.run,"7.25",base,async(command,options)=>{if(command==="/file/remove")throw new Error("secret");return m.run(command,options);}),/cleanup unverified/);
 });
 
 test("export automation review covers hook outside API catalog and exact menu scope",()=>{

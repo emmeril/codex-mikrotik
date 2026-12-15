@@ -1,16 +1,15 @@
-import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { open } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { loadConfig, type RouterOsConfig } from "./config.js";
-import { RouterOsClient } from "./client.js";
+import { RouterOsClient, type CommandOptions, type RouterOsRecord } from "./client.js";
 import { AUDIT_DOMAINS, auditDomain, verifyAudit, validateConfigChange } from "./audit.js";
 import { MAX_EXPORT_BYTES, parseRsc, exportInventory, exportEdges, type ParsedRsc } from "./rsc.js";
 
 const ttl=10*60_000;
 const contexts=new Map<string,Context>();
 type Identity={name:string;version:string;board:string};
-type Context={id:string;created:number;target:string|null;router:Identity|null;source:"ssh"|"local_file";parsed:ParsedRsc};
+type Context={id:string;created:number;target:string|null;router:Identity|null;source:"api"|"local_file";parsed:ParsedRsc};
 const knownMenus=Object.values(AUDIT_DOMAINS).flat().map(s=>s.menu);
 export function reviewExportAutomation(parsed:ParsedRsc,menu:string,env=process.env){
   const fingerprint=parsed.automation_review_fingerprint;
@@ -22,28 +21,73 @@ function pathEnv(name:string){
   if(!value||!isAbsolute(value)||/[\s\x00-\x1f]/.test(value))throw new Error(name+" must be a locally configured absolute path without whitespace");
   return value;
 }
-export function sshArguments(config:RouterOsConfig,command:"identity"|"export",major:number){
-  if(!/^[a-zA-Z0-9][a-zA-Z0-9.:-]{0,252}$/.test(config.host))throw new Error("Unsupported SSH host; use a literal address or DNS name");
-  const user=process.env.MIKROTIK_EXPORT_SSH_USER;
-  if(!user||!/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,63}$/.test(user))throw new Error("Configure MIKROTIK_EXPORT_SSH_USER locally");
-  const port=Number(process.env.MIKROTIK_EXPORT_SSH_PORT??"22");
-  if(!Number.isInteger(port)||port<1||port>65535)throw new Error("Invalid export SSH port");
-  if(major!==6&&major!==7)throw new Error("Unsupported RouterOS version");
-  const remote=command==="identity"?":put [/system identity get name]":major===6?"/export terse hide-sensitive":"/export terse";
-  return ["-F","/dev/null","-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","GlobalKnownHostsFile=/dev/null","-o","UserKnownHostsFile="+pathEnv("MIKROTIK_EXPORT_SSH_KNOWN_HOSTS"),"-o","IdentitiesOnly=yes","-o","IdentityAgent=none","-o","ForwardAgent=no","-o","ClearAllForwardings=yes","-o","ConnectTimeout=8","-i",pathEnv("MIKROTIK_EXPORT_SSH_KEY"),"-p",String(port),"-l",user,"--",config.host,remote];
+type ExportCommand = (command:string,options:CommandOptions)=>Promise<RouterOsRecord[]>;
+const validName=/^codex-audit-[0-9a-f]{32}$/;
+const validId=/^\*[0-9a-f]+$/i;
+const bounded={limit:2,maxReplyBytes:MAX_EXPORT_BYTES+65536,totalTimeoutMs:15000};
+async function findFile(run:ExportCommand,name:string){
+  const rows=await run("/file/print",{...bounded,queries:["?name="+name],proplist:[".id","name","size"]});
+  if(rows.length>1||rows.some(r=>r.name!==name||!validId.test(r[".id"]??"")))throw new Error("Temporary export file identity ambiguous");
+  return rows[0];
 }
-async function ssh(config:RouterOsConfig,command:"identity"|"export",major:number){
-  const args=sshArguments(config,command,major);
-  return new Promise<string>((resolve,reject)=>{
-    const child=spawn("/usr/bin/ssh",args,{shell:false,stdio:["ignore","pipe","pipe"],env:{PATH:"/usr/bin:/bin",LANG:"C",HOME:"/nonexistent"}});
-    const chunks:Buffer[]=[];let size=0;let reason:string|undefined;let stderrBytes=0;
-    const stop=(message:string)=>{reason=message;child.kill("SIGKILL");};
-    const timer=setTimeout(()=>stop("SSH export deadline exceeded"),45_000);
-    child.stdout.on("data",(chunk:Buffer)=>{size+=chunk.length;if(size>(command==="identity"?4096:MAX_EXPORT_BYTES))stop("SSH output exceeded budget");else if(!reason)chunks.push(chunk);});
-    child.stderr.on("data",(chunk:Buffer)=>{stderrBytes+=chunk.length;if(stderrBytes>16384)stop("SSH diagnostic output exceeded budget");});
-    child.once("error",()=>{clearTimeout(timer);reject(new Error("Cannot start local SSH client"));});
-    child.once("close",code=>{clearTimeout(timer);if(reason||code!==0||stderrBytes>0)reject(new Error(reason??"SSH failed or returned diagnostics; check local host key, user and permissions"));else resolve(Buffer.concat(chunks).toString("utf8"));});
-  });
+export async function readTemporaryExport(run:ExportCommand,version:string,base:string,cleanupRun:ExportCommand=run){
+  if(!validName.test(base)||!/^[67]\./.test(version))throw new Error("Invalid internal export name or version");
+  const name=base+".rsc";
+  if(await findFile(run,name))throw new Error("Temporary export filename already exists");
+  let text:string|undefined, failure:string|undefined,createdId:string|undefined;
+  try{
+    const attributes:Record<string,string>={file:base,terse:"",...(version.startsWith("6.")?{"hide-sensitive":""}:{})};
+    await run("/export",{attributes,limit:1,maxReplyBytes:65536,totalTimeoutMs:60000});
+    const file=await findFile(run,name);
+    if(!file)throw new Error("Export did not create the expected file");
+    createdId=file[".id"];
+    const size=Number(file.size);
+    if(!Number.isSafeInteger(size)||size<=0||size>MAX_EXPORT_BYTES)throw new Error("Export size missing or outside byte budget");
+    const [major,minor]=version.split(".").map(Number);
+    if(major===7&&minor!==undefined&&minor>=13){
+      let offset=0;const chunks:string[]=[];
+      while(offset<size){
+        const rows=await run("/file/read",{...bounded,attributes:{file:name,offset,"chunk-size":Math.min(32768,size-offset)},maxReplyBytes:131072});
+        const chunk=rows.length===1?rows[0]?.data:undefined;
+        if(typeof chunk!=="string"||!chunk||chunk.includes("\ufffd"))throw new Error("Chunk missing or invalid UTF-8; full export cannot be verified");
+        const bytes=Buffer.byteLength(chunk);
+        if(bytes>32768||offset+bytes>size)throw new Error("Unexpected export chunk size");
+        chunks.push(chunk);offset+=bytes;
+      }
+      text=chunks.join("");
+    }else{
+      const rows=await run("/file/print",{...bounded,queries:["?name="+name],proplist:[".id","name","contents"]});
+      const row=rows.length===1?rows[0]:undefined;
+      if(row?.name!==name||row[".id"]!==createdId||typeof row.contents!=="string"||row.contents.includes("\ufffd")||Buffer.byteLength(row.contents)!==size)throw new Error("Legacy API inline contents unavailable or truncated; full export not supported for this file size");
+      text=row.contents;
+    }
+    const after=await findFile(run,name);
+    if(after?.[".id"]!==createdId||Number(after?.size)!==size||Buffer.byteLength(text)!==size)throw new Error("Temporary export file changed or incomplete");
+  }catch(error){
+    // Router replies can contain arbitrary data; do not return their raw messages.
+    const safe=error instanceof Error&&/^(Export did not|Export size|Chunk missing|Unexpected export|Legacy API inline|Temporary export file changed)/.test(error.message);
+    failure=safe?(error as Error).message:"API export/read failed; verify RouterOS version, policy and connectivity";
+  }finally{
+    try{
+      const file=await findFile(cleanupRun,name);
+      if(file){
+        if(createdId&&file[".id"]!==createdId)throw new Error("Export file ID changed");
+        await cleanupRun("/file/remove",{...bounded,attributes:{".id":file[".id"]!}});
+        if(await findFile(cleanupRun,name))throw new Error("Export file still exists");
+      }
+    }catch{throw new Error("Temporary export cleanup unverified; administrator inspect exact file "+name+" and remove only if it belongs to this audit");}
+  }
+  if(failure||text===undefined)throw new Error(failure??"API export missing");
+  return text;
+}
+function apiRunner(config:RouterOsConfig):ExportCommand{
+  return async(command,options)=>{
+    const client=new RouterOsClient({...config,connectTimeoutMs:Math.min(config.connectTimeoutMs,8000),commandTimeoutMs:command==="/export"?60000:15000});
+    try{await client.connect();const reply=await client.commandReply(command,options);
+      if(command==="/file/read"&&reply.rows.length===0&&typeof reply.done.data==="string")return [reply.done];
+      return reply.rows;
+    }finally{client.close();}
+  };
 }
 async function identity(config:RouterOsConfig):Promise<Identity>{
   const client=new RouterOsClient({...config,connectTimeoutMs:Math.min(config.connectTimeoutMs,8000),commandTimeoutMs:Math.min(config.commandTimeoutMs,8000)});
@@ -59,13 +103,13 @@ const same=(a:Identity,b:Identity)=>a.name===b.name&&a.version===b.version&&a.bo
 const versionCore=(v:string)=>v.match(/^[67]\.[0-9]+(?:\.[0-9]+)?[a-z0-9]*/i)?.[0];
 let collecting=false;
 export async function captureExport(config=loadConfig()){
-  if(process.env.MIKROTIK_EXPORT_ENABLED!=="true")throw new Error("Export disabled; configure local SSH export settings first");
+  if(process.env.MIKROTIK_EXPORT_ENABLED!=="true"||process.env.MIKROTIK_EXPORT_API_TEMP_FILES!=="true")throw new Error("API export disabled; administrator must opt in to temporary file creation/removal");
   if(collecting)throw new Error("Another export is running; retry after completion");
   collecting=true;
   try{
-    const before=await identity(config),major=Number(before.version[0]);
-    if((await ssh(config,"identity",major)).trim()!==before.name)throw new Error("SSH identity differs from API router");
-    const parsed=parseRsc(await ssh(config,"export",major));
+    const before=await identity(config);
+    const run=apiRunner(config);
+    const parsed=parseRsc(await readTemporaryExport(run,before.version,"codex-audit-"+randomUUID().replaceAll("-",""),run));
     const after=await identity(config);
     if(!same(before,after)||!parsed.version||versionCore(parsed.version)!==versionCore(before.version))throw new Error("Router identity/version changed or export header is unverified");
     return {parsed,router:after};
@@ -87,12 +131,12 @@ function summary(c:Context){
   const inventory=exportInventory(c.parsed,knownMenus);
   return {export_id:c.id,source:c.source,router:c.router,observed_at:new Date(c.created).toISOString(),status:c.parsed.status,version:c.parsed.version,
     statement_count:c.parsed.entries.length,issue_count:c.parsed.issue_count,issues:c.parsed.issues,export_errors:c.parsed.export_errors,
-    inventory,menus_outside_api_catalog:inventory.filter(m=>!m.in_api_catalog).map(m=>m.menu),automation_statements:c.parsed.entries.filter(e=>e.hooks.length).length,automation_review_fingerprint:c.source==="ssh"?c.parsed.automation_review_fingerprint:null,
+    inventory,menus_outside_api_catalog:inventory.filter(m=>!m.in_api_catalog).map(m=>m.menu),automation_statements:c.parsed.entries.filter(e=>e.hooks.length).length,automation_review_fingerprint:c.source==="api"?c.parsed.automation_review_fingerprint:null,
     note:"Export is static and bounded. Local file is unbound and never authorizes writes. No raw export is returned."};
 }
 export async function refreshExport(){
   const config=loadConfig(),{parsed,router}=await captureExport(config);
-  return summary(save(parsed,"ssh",config,router));
+  return summary(save(parsed,"api",config,router));
 }
 export async function parseLocalExport(){
   const path=pathEnv("MIKROTIK_EXPORT_LOCAL_RSC");
@@ -117,7 +161,7 @@ export function configSearch(id:string,menu:string,offset=0,limit=25){
 }
 export function exportDiff(before:string,after:string){
   const a=get(before),b=get(after);
-  if(a.source!=="ssh"||b.source!=="ssh"||!a.router||!b.router||a.target!==b.target||!same(a.router,b.router))throw new Error("Diff requires two live exports of the same verified router/version");
+  if(a.source!=="api"||b.source!=="api"||!a.router||!b.router||a.target!==b.target||!same(a.router,b.router))throw new Error("Diff requires two live exports of the same verified router/version");
   const menus=[...new Set([...a.parsed.entries,...b.parsed.entries].map(e=>e.menu))];
   const changed=menus.flatMap(menu=>{
     const x=a.parsed.entries.filter(e=>e.menu===menu),y=b.parsed.entries.filter(e=>e.menu===menu);
@@ -128,7 +172,7 @@ export function exportDiff(before:string,after:string){
 const hybridBindings=new Map<string,string>();
 export async function hybridAudit(exportId:string,domain:string,auditId?:string,rowLimit=128){
   const c=get(exportId);
-  if(c.source!=="ssh"||!c.router)throw new Error("Hybrid live audit requires a fresh SSH export; offline RSC is not router evidence");
+  if(c.source!=="api"||!c.router)throw new Error("Hybrid live audit requires a fresh API export; offline RSC is not router evidence");
   if(auditId&&hybridBindings.get(auditId)!==exportId)throw new Error("Audit ID not bound to this export; start a new hybrid audit");
   const result=await auditDomain(domain,auditId,undefined,undefined,rowLimit);
   if(result.router.name!==c.router.name||result.router.version!==c.router.version||result.router.board!==c.router.board)throw new Error("Live API router differs from export identity/version");

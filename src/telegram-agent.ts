@@ -7,7 +7,7 @@ import { join } from "node:path";
 import * as z from "zod/v4";
 import { runWriteCommand, validateWriteOperation } from "./tools.js";
 import { requireHybridForWrite } from "./export-audit.js";
-import { NETWORK_ENGINEER_INSTRUCTIONS, READ_ONLY_TOOL_NAMES } from "./network-engineer.js";
+import { NETWORK_ENGINEER_INSTRUCTIONS, READ_ONLY_TOOL_NAMES, AUDIT_MAINTENANCE_TOOL_NAMES } from "./network-engineer.js";
 
 export type RouterOsScalar = string | number | boolean;
 
@@ -234,7 +234,7 @@ export class CodexCliRunner implements CodexRunner {
         `--env-file=${join(this.#cwd, ".env")}`,
         join(this.#cwd, "dist/server.js"),
       ])}`,
-      `mcp_servers.mikrotik.enabled_tools=${JSON.stringify(READ_ONLY_TOOL_NAMES)}`,
+      `mcp_servers.mikrotik.enabled_tools=${JSON.stringify([...READ_ONLY_TOOL_NAMES, ...AUDIT_MAINTENANCE_TOOL_NAMES])}`,
     ].flatMap((value) => ["-c", value]);
     const args = threadId
       ? [

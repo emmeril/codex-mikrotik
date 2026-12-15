@@ -48,4 +48,4 @@ Ikuti [panduan engine audit](../../../docs/audit-engine.md). Gunakan `mikrotik_f
 
 ## Export-First hybrid audit (wajib)
 
-Setelah identitas API, gunakan `mikrotik_export_config`, `mikrotik_config_context`, `mikrotik_config_search` termasuk menu di luar katalog dan automation, lalu `mikrotik_audit_hybrid` per domain serta mode verify. Export gagal berarti audit parsial, bukan alasan menebak; file lokal tidak membuktikan router live. Gate tulis membutuhkan export SSH baru dan preflight API. Lihat [panduan Export-First](../../../docs/export-first.md).
+Setelah identitas API, gunakan `mikrotik_export_config`, `mikrotik_config_context`, `mikrotik_config_search` termasuk menu di luar katalog dan automation, lalu `mikrotik_audit_hybrid` per domain serta mode verify. Export gagal berarti audit parsial, bukan alasan menebak; file lokal tidak membuktikan router live. Gate tulis membutuhkan export API baru dan preflight API. Lihat [panduan Export-First](../../../docs/export-first.md).

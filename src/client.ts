@@ -58,6 +58,10 @@ export class RouterOsClient {
   }
 
   async command(command: string, options: CommandOptions = {}): Promise<RouterOsRecord[]> {
+    return (await this.commandReply(command, options)).rows;
+  }
+
+  async commandReply(command: string, options: CommandOptions = {}): Promise<Reply> {
     const words = [command];
     for (const [key, value] of Object.entries(options.attributes ?? {})) {
       words.push(`=${key}=${formatValue(value)}`);
@@ -66,7 +70,7 @@ export class RouterOsClient {
       words.push(`=.proplist=${options.proplist.join(",")}`);
     }
     words.push(...(options.queries ?? []));
-    return (await this.exchange(words, options.limit, options.maxReplyBytes, options.totalTimeoutMs)).rows;
+    return await this.exchange(words, options.limit, options.maxReplyBytes, options.totalTimeoutMs);
   }
 
   close(): void {
