@@ -89,5 +89,12 @@ test("targeted source reads actual hook without snapshot and preserves focus, no
 });
 test("source access does not need global sensitive read when using redacted view",async()=>{
  const result=await readAutomationSource({menu:"/system/scheduler",selector_field:"name",selector:"job"},config,async()=>[{name:"job","on-event":"job2"}]);
- assert.equal(result.bodies[0]?.status,"READ");
+ assert.ok("bodies" in result);assert.equal(result.bodies?.[0]?.status,"READ");
+});
+
+test("automation metadata can be discovered without a snapshot or generic sensitive read",async()=>{
+ const result=await readAutomationSource({menu:"/system/script",selector_field:".id"},config,async(menu,fields,query)=>{
+  assert.equal(query,"");assert.ok(!fields.includes("source"));return [{".id":"*1",name:"job"}];
+ });
+ assert.ok("entries" in result);assert.equal(result.entries?.[0]?.name,"job");
 });

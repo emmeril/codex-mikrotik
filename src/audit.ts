@@ -97,28 +97,32 @@ export function automationSourceView(source:string,focus:string[]=[]){
   const safe=view.split(/\r?\n/).map((line,i)=>secretWord.test(rawLines[i]??"")?(redactions++,"[sensitive operation withheld]"):line).join("\n");
   return {source:safe,redactions,mode:"REDACTED_LEXICAL_VIEW"};
 }
-type SourceInput={menu:string;selector_field:".id"|"name"|"interface"|"host";selector:string;field?:string;focus?:string[];offset?:number;raw?:boolean};
+type SourceInput={menu:string;selector_field:".id"|"name"|"interface"|"host";selector?:string;field?:string;focus?:string[];offset?:number;raw?:boolean};
 export async function readAutomationSource(input:SourceInput,config=loadConfig(),reader?: (menu:string,fields:string[],query:string)=>Promise<RouterOsRecord[]>){
   if(!sourceAllowed())throw new Error("Automation source analyzer explicitly disabled");
   const spec=hooks.find(s=>s.menu===input.menu);
   if(!spec)throw new Error("Unsupported automation menu");
-  if(![".id","name","interface","host"].includes(input.selector_field)||!input.selector||input.selector.length>160||/[\x00-\x1f\x7f]/.test(input.selector))throw new Error("Use an exact discovered automation selector");
+  if(![".id","name","interface","host"].includes(input.selector_field)||(input.selector!==undefined&&(!input.selector||input.selector.length>160||/[\x00-\x1f\x7f]/.test(input.selector))))throw new Error("Use an exact discovered automation selector");
   const fields=[...spec.hooks,...(spec.optional7??[])];
   if(input.field&&!fields.includes(input.field))throw new Error("Unsupported source field for this menu");
   const selected=input.field?[input.field]:fields;
   if(input.raw&&!config.sensitiveReadEnabled)throw new Error("Raw source is not enabled; use the default redacted view");
-  const query="?"+input.selector_field+"="+input.selector;
+  const query=input.selector===undefined?"":"?"+input.selector_field+"="+input.selector;
   const fetch=reader??(async(menu,proplist,query)=>{
     const client=new RouterOsClient(config);
-    try{await client.connect();const reply=await client.commandReply(menu+"/print",{proplist,queries:[query],limit:2,maxReplyBytes:256*1024,totalTimeoutMs:15000});
-      if(reply.truncated)throw new Error("Automation selector is not unique");return reply.rows;
+    try{await client.connect();const reply=await client.commandReply(menu+"/print",{proplist,queries:query?[query]:[],limit:query?2:128,maxReplyBytes:256*1024,totalTimeoutMs:15000});
+      if(query&&reply.truncated)throw new Error("Automation selector is not unique");return reply.rows;
     }finally{client.close();}
   });
+  if(input.selector===undefined){
+    const metadata=await fetch(spec.menu,[".id",...spec.fields],"");
+    return {menu:spec.menu,observed_at:new Date().toISOString(),mode:"METADATA",count:metadata.length,partial:metadata.length>=Math.min(config.maxRows,128),entries:metadata.map(row=>project(row,[".id",...spec.fields])),source_fields:fields,note:"Select an exact .id or other unique selector to read source. No snapshot required."};
+  }
   const rows=await fetch(spec.menu,[...new Set([".id",input.selector_field,...spec.fields,...selected])],query);
   if(rows.length!==1||rows[0]?.[input.selector_field]!==input.selector)throw new Error("Automation source selector not found or not unique; refresh metadata and use exact .id");
   const row=rows[0]!;
   const offset=input.offset??0;
-  if(!Number.isSafeInteger(offset)||offset<0||offset>65536)throw new Error("Invalid source offset");
+  if(!Number.isSafeInteger(offset)||offset<0||offset>1_000_000)throw new Error("Invalid source offset");
   const bodies=selected.map(field=>{
     const source=row[field];
     if(source===undefined)return {field,status:"UNREAD",reason:"API did not return this property; verify RouterOS version and user policy"};
