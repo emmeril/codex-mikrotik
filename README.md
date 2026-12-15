@@ -1,4 +1,4 @@
-> **ChatGPT Custom MCP:** An optional authenticated, stateless Streamable HTTP service and local terminal-approved writes are documented in [docs/chatgpt-mcp.md](docs/chatgpt-mcp.md). The Codex CLI stdio service and Telegram bot also use the shared diagnosis tools and guidance.
+> **ChatGPT Custom MCP:** An optional authenticated, stateless Streamable HTTP service and local terminal-approved writes are documented in [docs/chatgpt-mcp.md](docs/chatgpt-mcp.md). Codex CLI menggunakan transport stdio dengan engine audit dan panduan diagnosis yang sama.
 
 # Codex CLI untuk MikroTik RouterOS 6 dan 7
 
@@ -13,7 +13,8 @@ Fitur utama:
 - query `/print` atau `/getall` untuk menu RouterOS lain
 - monitor rate link aktual, trafik RX/TX, dan ping terbatas tanpa mengubah konfigurasi
 - panduan diagnosis routing, VLAN, firewall, DHCP/DNS, Hotspot/PPPoE, VPN, queue dan Wi-Fi melalui `mikrotik_guide`
-- operasi tulis mati secara default dan dibatasi ke aksi yang diizinkan
+- engine audit A–Z, analisis otomatisasi, peta dependency, topologi, perbandingan snapshot, dan validasi bukti
+- operasi tulis mati secara default, dibatasi ke aksi yang diizinkan, dan wajib melewati audit gate
 - path yang lazim berisi password, private key, atau secret diblokir secara default
 
 ## Persyaratan
@@ -101,120 +102,18 @@ Tool yang tersedia:
 | `mikrotik_traffic` | Sampel RX/TX bits/s per interface | Aktif |
 | `mikrotik_ping` | Probe ICMP 1 sampai 10 paket dari router | Aktif |
 | `mikrotik_guide` | Runbook diagnosis dengan sumber resmi MikroTik | Aktif |
+| `mikrotik_full_audit` | Mengumpulkan bukti konfigurasi per domain | Aktif |
+| `mikrotik_script_audit` | Analisis struktural script dan event hook | Aktif |
+| `mikrotik_scheduler_audit` | Audit scheduler, Netwatch dan otomatisasi | Aktif |
+| `mikrotik_dependency_map` | Peta referensi konfigurasi dan petunjuk otomatisasi | Aktif |
+| `mikrotik_topology` | Peta relasi topologi dari snapshot | Aktif |
+| `mikrotik_config_diff` | Bandingkan proyeksi terverifikasi dari dua snapshot | Aktif |
+| `mikrotik_knowledge` | Indeks runbook lokal dan rujukan resmi | Aktif |
+| `mikrotik_validate_config` | Preflight perubahan berdasarkan data aktual | Aktif |
+| `mikrotik_audit_verify` | Verifikasi cakupan bukti audit | Aktif |
 | `mikrotik_execute` | `add`, `set`, `remove`, `enable`, `disable`, `move`, `reset-counters` | Nonaktif |
 
 Alur diagnosis, contoh input tool, batas kesimpulan dan aktivasi dijelaskan dalam [panduan network engineering](docs/network-engineering.md). Rate Ethernet aktual berasal dari monitor, sedangkan `speed` pada hasil konfigurasi tidak membuktikan hasil negosiasi link.
-
-## Agent Telegram
-
-Agent Telegram menjalankan Codex App Server lokal yang sudah login dengan akun ChatGPT. Tidak diperlukan `OPENAI_API_KEY`. Satu proses Codex dipertahankan selama bot aktif agar setiap pesan tidak perlu memulai CLI baru. Codex memakai MCP `mikrotik` untuk membaca router dan memahami permintaan pengguna. Mode long polling dipakai sehingga server tidak memerlukan domain publik, HTTPS, atau webhook.
-
-Alur keamanannya:
-
-- hanya Telegram user ID dalam allowlist yang dilayani
-- direct message diwajibkan secara default
-- credential ChatGPT diambil dari login Codex CLI lokal, tidak disalin ke `.env`
-- environment Codex memakai allowlist minimal sehingga token Telegram dan credential RouterOS tidak diwariskan
-- sesi berjalan di direktori sementara dengan permission profile filesystem minimal
-- Codex hanya diberi MCP `mikrotik` dengan tool baca, monitor, ping terbatas dan panduan diagnosis
-- pembacaan router berjalan langsung saat diperlukan
-- perubahan konfigurasi dibuat sebagai preview command dan attribute
-- perubahan baru dijalankan setelah pemilik menekan tombol `Jalankan`
-- konfirmasi terikat ke user dan chat, hanya dapat dipakai sekali, dan kedaluwarsa otomatis
-- operasi beruntun dihentikan pada error pertama dan jumlah operasi yang sudah selesai dilaporkan
-
-### 1. Buat bot dan periksa login Codex
-
-1. Chat `@BotFather` di Telegram, jalankan `/newbot`, lalu simpan token bot.
-2. Pastikan Codex CLI sudah login dengan akun ChatGPT dan MCP MikroTik tersedia:
-
-```bash
-codex login status
-codex mcp get mikrotik
-```
-
-3. Salin konfigurasi contoh jika `.env` belum ada:
-
-```bash
-cp .env.example .env
-chmod 600 .env
-```
-
-Isi bagian berikut di `.env`:
-
-```dotenv
-TELEGRAM_BOT_TOKEN=TOKEN_DARI_BOTFATHER
-TELEGRAM_ALLOWED_USER_IDS=0
-TELEGRAM_PRIVATE_ONLY=true
-CODEX_TIMEOUT_SECONDS=300
-CODEX_TRANSPORT=app-server
-```
-
-Jalankan bot sementara, kirim `/whoami` melalui Telegram, lalu ganti nilai `TELEGRAM_ALLOWED_USER_IDS=0` dengan ID yang diberikan bot. Beberapa ID dapat dipisahkan dengan koma. Restart bot sesudah mengubah allowlist.
-
-App Server memilih model default yang tersedia pada akun. Jika perlu, model dan reasoning effort dapat dipilih dengan `CODEX_MODEL` dan `CODEX_REASONING_EFFORT`. Set `CODEX_TRANSPORT=exec` untuk kembali ke proses CLI per pesan. `CODEX_SERVICE_TIER=fast` bersifat opsional dan memakai kuota lebih besar daripada mode standar.
-
-### 2. Jalankan agent
-
-```bash
-npm ci
-npm run build
-node --env-file=.env dist/telegram.js
-```
-
-Untuk pengembangan tanpa build:
-
-```bash
-node --env-file=.env --import tsx src/telegram.ts
-```
-
-Untuk menjalankan terus-menerus melalui PM2:
-
-```bash
-npm run build
-npm run pm2:start
-pm2 save
-```
-
-Operasional berikutnya:
-
-```bash
-npm run pm2:restart
-npm run pm2:logs
-pm2 status mikrotik-telegram
-```
-
-Entry PM2 memakai nama `mikrotik-telegram`, menjalankan satu instance, melakukan auto-restart dengan jeda lima detik, dan membaca konfigurasi dari `.env`.
-
-Contoh chat:
-
-```text
-Cek versi RouterOS, uptime, CPU, dan memory.
-Interface mana yang tidak running?
-Tampilkan DHCP lease aktif dan ringkas per subnet.
-Periksa firewall filter yang disabled.
-Tambahkan address 10.20.0.1/24 ke ether4 dengan comment LAN-CCTV.
-```
-
-Empat contoh pertama hanya membaca data. Contoh terakhir menghasilkan preview dan tombol konfirmasi.
-
-### 3. Izinkan konfigurasi
-
-Secara default agent hanya dapat membaca router. Untuk mengizinkan `add`, `set`, `remove`, `enable`, `disable`, `move`, dan `reset-counters`, ubah `.env`:
-
-```dotenv
-MIKROTIK_WRITE_ENABLED=true
-```
-
-Restart agent setelah perubahan. Aksi seperti reboot, shutdown, reset configuration, dan install package tetap tidak diizinkan. Untuk mengurangi dampak jika token bocor, gunakan akun RouterOS khusus, batasi alamat sumber API, gunakan API SSL atau VPN, dan jangan memberikan policy yang tidak dibutuhkan.
-
-Perintah bot:
-
-| Perintah | Fungsi |
-| --- | --- |
-| `/start` atau `/help` | Contoh penggunaan dan bantuan |
-| `/whoami` | Telegram user ID dan chat ID |
-| `/new` | Menghapus konteks percakapan aktif |
 
 ## Mengaktifkan perubahan konfigurasi
 
@@ -224,7 +123,7 @@ Ubah `.env` lalu mulai ulang sesi Codex:
 MIKROTIK_WRITE_ENABLED=true
 ```
 
-Tool tulis tetap mewajibkan `confirm=true` pada setiap panggilan dan menolak aksi di luar allowlist. Perintah seperti reboot, shutdown, reset configuration, dan install package tidak tersedia.
+Tool tulis stdio mewajibkan `confirm=true` pada setiap panggilan, audit gate yang membaca ulang target dan otomatisasi, serta menolak aksi di luar allowlist atau katalog perubahan yang didukung. Untuk HTTP, persetujuan administrator lokal tetap diperlukan melalui `mikrotik_prepare_change` dan `mikrotik_commit_change`; fingerprint bukti yang berubah mengharuskan preview baru. Baca [panduan audit engine](docs/audit-engine.md) sebelum mengaktifkan izin tulis. Perintah seperti reboot, shutdown, reset configuration, dan install package tidak tersedia.
 
 Contoh permintaan yang cukup spesifik:
 
@@ -247,7 +146,7 @@ Meski MCP menyediakan field konfirmasi, selalu minta Codex menunjukkan perubahan
 }
 ```
 
-Pembacaan menu sensitif seperti `/ppp/secret/print`, `/user/print`, `/certificate/print`, dan `/system/script/print` ditolak. Jika benar-benar diperlukan, set `MIKROTIK_SENSITIVE_READ_ENABLED=true`; nilai ini terpisah dari izin tulis.
+Pembacaan menu sensitif seperti `/ppp/secret/print`, `/user/print`, `/certificate/print`, dan `/system/script/print` ditolak. Pertahankan `MIKROTIK_SENSITIVE_READ_ENABLED=false` untuk penggunaan normal. Untuk analisis struktur script gunakan pengaturan khusus analyzer di bagian audit, bukan membuka pembacaan mentah seluruh menu sensitif.
 
 ## API SSL dan sertifikat
 
@@ -289,4 +188,59 @@ Server memakai stdio untuk MCP. Jangan menulis log biasa ke stdout karena dapat 
 
 ## Audit engine A–Z
 
-See [audit engine](docs/audit-engine.md) for the nine read-only tools, bounded evidence collection, local-only automation source review and mandatory write gate. Existing write approvals remain required. Upgrade may block writes until automation access/review and target evidence are complete; do not disable protections.
+Audit bukan sekadar membaca satu menu. AI harus mengumpulkan bukti dari seluruh domain yang berlaku, menelusuri otomatisasi dan dependency, lalu memvalidasi cakupan sebelum memberikan kesimpulan.
+
+### Alur audit
+
+1. Mulai `mikrotik_full_audit` dengan `domain=system` untuk memverifikasi identitas dan versi router.
+2. Gunakan `audit_id` yang sama untuk setiap domain pada daftar coverage, termasuk interface, switching, addressing, routing, firewall, queues, Hotspot/PPP, VPN, IPv6, management, wireless, fitur tambahan dan automation.
+3. Gunakan `mikrotik_script_audit` atau `mikrotik_scheduler_audit` untuk menelusuri scheduler, script, Netwatch dan event hook.
+4. Gunakan `mikrotik_audit_verify`, `mikrotik_dependency_map` dan bila diperlukan `mikrotik_topology` untuk mengetahui cakupan bukti dan hubungan antar konfigurasi.
+5. Periksa data yang kurang melalui query terarah, monitor dan probe sesuai kebutuhan. Nyatakan audit parsial jika masih ada celah material.
+6. Sebelum perubahan, panggil `mikrotik_validate_config` dengan command dan attribute yang tepat. Tetap minta persetujuan pengguna sebelum menjalankan perubahan.
+
+### Analisis otomatisasi
+
+Untuk mengizinkan analyzer khusus membaca source secara internal, administrator dapat mengatur:
+
+```dotenv
+MIKROTIK_AUDIT_SCRIPT_SOURCE_ENABLED=true
+MIKROTIK_SENSITIVE_READ_ENABLED=false
+```
+
+Analyzer mengembalikan petunjuk struktural, bukan source mentah, dan tidak menjalankan script. Script yang tidak terbaca atau belum ditinjau tidak boleh dianggap aman. Untuk perubahan pada sistem dengan otomatisasi aktif, peninjauan administrator lokal terhadap fingerprint dan cakupan menu diperlukan sesuai [panduan audit engine](docs/audit-engine.md). Jangan menyalin fingerprint secara otomatis.
+
+### Contoh permintaan
+
+```text
+Audit konfigurasi MikroTik A-Z secara read-only. Telusuri scheduler,
+script, Netwatch, event hook, queue, firewall dan routing. Laporkan
+bukti aktual, hubungan antar konfigurasi, cakupan yang belum diperiksa
+dan rekomendasi bersyarat. Jangan ubah konfigurasi.
+```
+
+### Batasan bukti
+
+Katalog audit mencakup banyak menu umum RouterOS 6/7, bukan seluruh fitur atau field. Status VERIFIED menunjukkan pembacaan proyeksi menu, bukan jaminan kesehatan sistem. Snapshot tidak atomik; hasil besar dapat terpotong. Analyzer script bersifat leksikal, bukan interpreter RouterOS. Knowledge base berupa indeks lokal dan rujukan resmi, bukan sinkronisasi dokumentasi live. Lihat [panduan audit engine](docs/audit-engine.md) untuk batas data, masa berlaku snapshot, review otomatisasi dan pengamanan penulisan.
+
+## ChatGPT Custom MCP (opsional)
+
+Gunakan transport HTTP terautentikasi bila ingin menghubungkan ChatGPT. Ikuti [panduan ChatGPT MCP](docs/chatgpt-mcp.md) untuk konfigurasi token, loopback, tunnel dan persetujuan administrator. Jangan membuka port API RouterOS langsung ke internet.
+
+## Upgrade instalasi
+
+```bash
+git pull --ff-only origin main
+npm ci
+npm run typecheck
+npm test
+npm run build
+```
+
+Tinjau perubahan `.env.example` dan tambahkan pengaturan yang diperlukan secara manual; jangan menimpa `.env` produksi. Buka sesi Codex CLI baru agar tool terbaru dimuat. Jika memakai HTTP MCP melalui PM2, restart hanya proses terkait:
+
+```bash
+pm2 restart mikrotik-mcp-http --update-env
+```
+
+Verifikasi discovery tool dan lakukan audit read-only terlebih dahulu. Pengujian CI tidak menggantikan validasi pada router produksi.
