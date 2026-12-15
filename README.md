@@ -35,10 +35,10 @@ Jalankan di terminal MikroTik sebagai administrator. Ganti subnet dengan alamat 
 
 Tool ping memerlukan policy RouterOS `test` selain `api,read`. Administrator dapat menambahkannya bila probe dibutuhkan. Policy `test` juga mencakup kemampuan lain di RouterOS; MCP tetap membatasi tool probe ke ping 1 sampai 10 paket. Jika izin ditolak, agent harus melaporkan keterbatasan itu. Lihat [policy user MikroTik](https://help.mikrotik.com/docs/spaces/ROS/pages/8978504/User).
 
-Untuk penggunaan baca-tulis, buat group terpisah. Aktifkan hanya saat dibutuhkan:
+Untuk penggunaan baca-tulis, buat group terpisah dan aktifkan hanya saat dibutuhkan. Gate tulis juga menggunakan file export sementara. Contoh policy berikut menyertakan `ftp` untuk membuat file dan `test` untuk pembacaan bertahap. Periksa izin yang diperlukan pada versi RouterOS Anda. [Panduan mode Export-First](docs/export-first.md)
 
 ```routeros
-/user group add name=codex-write policy=api,read,write
+/user group add name=codex-write policy=api,read,write,ftp,test
 /user set codex group=codex-write
 ```
 
@@ -123,13 +123,17 @@ Alur diagnosis, contoh input tool, batas kesimpulan dan aktivasi dijelaskan dala
 
 ## Mengaktifkan perubahan konfigurasi
 
-Ubah `.env` lalu mulai ulang sesi Codex:
+Setelah administrator menyetujui pembuatan dan penghapusan file export sementara serta pembacaan source oleh analyzer lokal, atur `.env` dan buka sesi Codex baru.
 
 ```dotenv
 MIKROTIK_WRITE_ENABLED=true
+MIKROTIK_EXPORT_ENABLED=true
+MIKROTIK_EXPORT_API_TEMP_FILES=true
+MIKROTIK_AUDIT_SCRIPT_SOURCE_ENABLED=true
+MIKROTIK_SENSITIVE_READ_ENABLED=false
 ```
 
-Gate tulis kini juga mewajibkan export API baru; lihat [pengaturan Export-First](docs/export-first.md). Tool tulis stdio mewajibkan `confirm=true` pada setiap panggilan, audit gate yang membaca ulang target dan otomatisasi, serta menolak aksi di luar allowlist atau katalog perubahan yang didukung. Baca [panduan audit engine](docs/audit-engine.md) sebelum mengaktifkan izin tulis. Perintah seperti reboot, shutdown, reset configuration, dan install package tidak tersedia.
+Jalankan `mikrotik_validate_config` dengan command dan attribute yang akan dipakai. `mikrotik_execute` mengharuskan `confirm=true` setelah pengguna menyetujui perubahan. Gate mengambil export API baru dan membaca ulang target serta otomatisasi sebelum menjalankan aksi yang tercakup dalam katalog. Router dengan otomatisasi aktif dapat memerlukan peninjauan fingerprint dan menu oleh administrator. [Pengaturan Export-First](docs/export-first.md) · [Panduan audit engine](docs/audit-engine.md)
 
 Contoh permintaan yang cukup spesifik:
 
@@ -151,6 +155,8 @@ Meski MCP menyediakan field konfirmasi, selalu minta Codex menunjukkan perubahan
   "limit": 100
 }
 ```
+
+Hasil `mikrotik_query` dan `mikrotik_inspect` untuk target daftar menyertakan `count`, `effective_limit` dan `truncated`. `truncated=true` berarti client menerima baris tambahan di atas batas penyimpanan. Gunakan filter yang lebih sempit untuk memeriksa hasil tersebut.
 
 Pembacaan menu sensitif seperti `/ppp/secret/print`, `/user/print`, `/certificate/print`, dan `/system/script/print` ditolak. Pertahankan `MIKROTIK_SENSITIVE_READ_ENABLED=false` untuk penggunaan normal. Untuk analisis struktur script gunakan pengaturan khusus analyzer di bagian audit, bukan membuka pembacaan mentah seluruh menu sensitif.
 
@@ -177,6 +183,8 @@ npm run build
 ```
 
 Server memakai stdio untuk MCP. Jangan menulis log biasa ke stdout karena dapat merusak framing JSON-RPC; diagnostik server ditulis ke stderr.
+
+Tes integrasi mencocokkan daftar tool di atas dengan discovery MCP dan menjalankan export, audit hybrid, serta preflight dan eksekusi terkonfirmasi lewat stdio ke router tiruan.
 
 ## Pemecahan masalah
 

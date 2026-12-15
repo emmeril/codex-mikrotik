@@ -25,6 +25,17 @@ type ExportCommand = (command:string,options:CommandOptions)=>Promise<RouterOsRe
 const validName=/^codex-audit-[0-9a-f]{32}$/;
 const validId=/^\*[0-9a-f]+$/i;
 const bounded={limit:2,maxReplyBytes:MAX_EXPORT_BYTES+65536,totalTimeoutMs:15000};
+const exportEncoding = "latin1" as const;
+class ExportReadError extends Error {}
+
+function decodeExport(data: Buffer): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(data);
+  } catch {
+    throw new ExportReadError("Export contains invalid UTF-8");
+  }
+}
+
 async function findFile(run:ExportCommand,name:string){
   const rows=await run("/file/print",{...bounded,queries:["?name="+name],proplist:[".id","name","size"]});
   if(rows.length>1||rows.some(r=>r.name!==name||!validId.test(r[".id"]??"")))throw new Error("Temporary export file identity ambiguous");
@@ -39,36 +50,36 @@ export async function readTemporaryExport(run:ExportCommand,version:string,base:
     const attributes:Record<string,string>={file:base,terse:"",...(version.startsWith("6.")?{"hide-sensitive":""}:{})};
     await run("/export",{attributes,limit:1,maxReplyBytes:65536,totalTimeoutMs:60000});
     const file=await findFile(run,name);
-    if(!file)throw new Error("Export did not create the expected file");
+    if(!file)throw new ExportReadError("Export did not create the expected file");
     createdId=file[".id"];
     const size=Number(file.size);
-    if(!Number.isSafeInteger(size)||size<=0||size>MAX_EXPORT_BYTES)throw new Error("Export size missing or outside byte budget");
+    if(!Number.isSafeInteger(size)||size<=0||size>MAX_EXPORT_BYTES)throw new ExportReadError("Export size missing or outside byte budget");
     const deadline=Date.now()+120000;
-    const [major,minor]=version.split(".").map(Number);
-    if(major===7&&minor!==undefined&&minor>=13){
-      let offset=0;const chunks:string[]=[];
+    const minor7 = Number(version.match(/^7\.(\d+)/)?.[1]);
+    let data: Buffer;
+    if(minor7>=13){
+      let offset=0;
+      data = Buffer.alloc(size);
       while(offset<size){
-        if(Date.now()>=deadline)throw new Error("Export read deadline exceeded");
-        const rows=await run("/file/read",{...bounded,attributes:{file:name,offset,"chunk-size":Math.min(32768,size-offset)},maxReplyBytes:131072});
+        if(Date.now()>=deadline)throw new ExportReadError("Export read deadline exceeded");
+        const chunkSize = Math.min(32768, size - offset);
+        const rows=await run("/file/read",{...bounded,attributes:{file:name,offset,"chunk-size":chunkSize},maxReplyBytes:131072,replyEncoding:exportEncoding});
         const chunk=rows.length===1?rows[0]?.data:undefined;
-        if(typeof chunk!=="string"||!chunk||chunk.includes("\ufffd"))throw new Error("Chunk missing or invalid UTF-8; full export cannot be verified");
-        const bytes=Buffer.byteLength(chunk);
-        if(bytes>32768||offset+bytes>size)throw new Error("Unexpected export chunk size");
-        chunks.push(chunk);offset+=bytes;
+        if(!chunk || chunk.length > chunkSize)throw new ExportReadError("Missing or unexpected export chunk size");
+        // Keep bytes intact when a chunk ends inside a UTF-8 character.
+        offset += data.write(chunk, offset, chunkSize, exportEncoding);
       }
-      text=chunks.join("");
     }else{
-      const rows=await run("/file/print",{...bounded,queries:["?name="+name],proplist:[".id","name","contents"]});
+      const rows=await run("/file/print",{...bounded,queries:["?name="+name],proplist:[".id","name","contents"],replyEncoding:exportEncoding});
       const row=rows.length===1?rows[0]:undefined;
-      if(row?.name!==name||row[".id"]!==createdId||typeof row.contents!=="string"||row.contents.includes("\ufffd")||Buffer.byteLength(row.contents)!==size)throw new Error("Legacy API inline contents unavailable or truncated; full export not supported for this file size");
-      text=row.contents;
+      if(row?.name!==name||row[".id"]!==createdId||row.contents?.length!==size)throw new ExportReadError("Legacy API inline contents unavailable or truncated; full export not supported for this file size");
+      data = Buffer.from(row.contents, exportEncoding);
     }
     const after=await findFile(run,name);
-    if(after?.[".id"]!==createdId||Number(after?.size)!==size||Buffer.byteLength(text)!==size)throw new Error("Temporary export file changed or incomplete");
+    if(after?.[".id"]!==createdId||Number(after?.size)!==size)throw new ExportReadError("Temporary export file changed or incomplete");
+    text = decodeExport(data);
   }catch(error){
-    // Router replies can contain arbitrary data; do not return their raw messages.
-    const safe=error instanceof Error&&/^(Export did not|Export size|Export read deadline|Chunk missing|Unexpected export|Legacy API inline|Temporary export file changed)/.test(error.message);
-    failure=safe?(error as Error).message:"API export/read failed; verify RouterOS version, policy and connectivity";
+    failure=error instanceof ExportReadError?error.message:"API export/read failed; verify RouterOS version, policy and connectivity";
   }finally{
     try{
       const file=await findFile(cleanupRun,name);
@@ -148,7 +159,7 @@ export async function parseLocalExport(){
     const data=Buffer.alloc(MAX_EXPORT_BYTES+1);let offset=0;
     while(offset<data.length){const r=await fd.read(data,offset,data.length-offset,null);if(!r.bytesRead)break;offset+=r.bytesRead;}
     if(offset>MAX_EXPORT_BYTES)throw new Error("Local RSC grew beyond byte budget");
-    return summary(save(parseRsc(data.subarray(0,offset).toString("utf8")),"local_file"));
+    return summary(save(parseRsc(decodeExport(data.subarray(0,offset))),"local_file"));
   }finally{await fd.close();}
 }
 export function configContext(id:string){return summary(get(id));}

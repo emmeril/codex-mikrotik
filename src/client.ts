@@ -13,6 +13,7 @@ export interface CommandOptions {
   limit?: number;
   maxReplyBytes?: number;
   totalTimeoutMs?: number;
+  replyEncoding?: BufferEncoding;
 }
 
 export class RouterOsError extends Error {
@@ -28,6 +29,7 @@ export class RouterOsError extends Error {
 interface Reply {
   rows: RouterOsRecord[];
   done: RouterOsRecord;
+  truncated: boolean;
 }
 
 export class RouterOsClient {
@@ -70,7 +72,7 @@ export class RouterOsClient {
       words.push(`=.proplist=${options.proplist.join(",")}`);
     }
     words.push(...(options.queries ?? []));
-    return await this.exchange(words, options.limit, options.maxReplyBytes, options.totalTimeoutMs);
+    return await this.exchange(words, options);
   }
 
   close(): void {
@@ -88,6 +90,7 @@ export class RouterOsClient {
         `=password=${this.config.password}`,
       ]);
     } catch (modernLoginError) {
+      if (!(modernLoginError instanceof RouterOsError) || !this.socket) throw modernLoginError;
       const legacy = await this.exchange(["/login"]).catch(() => {
         throw modernLoginError;
       });
@@ -109,23 +112,26 @@ export class RouterOsClient {
     ]);
   }
 
-  private async exchange(words: string[], limit?: number, maxReplyBytes?: number, totalTimeoutMs?: number): Promise<Reply> {
+  private async exchange(words: string[], options: CommandOptions = {}): Promise<Reply> {
     if (!this.socket || !this.reader) throw new Error("Client belum terhubung");
     await write(this.socket, encodeSentence(words));
 
+    const { limit, maxReplyBytes, totalTimeoutMs, replyEncoding = "utf8" } = options;
     const rows: RouterOsRecord[] = [];
     const rowLimit = Math.min(limit ?? this.config.maxRows, this.config.maxRows);
     const deadline = totalTimeoutMs === undefined ? Infinity : Date.now() + totalTimeoutMs;
     let replyBytes = 0;
+    let truncated = false;
+    let trap: RouterOsError | undefined;
     while (true) {
       if(Date.now() >= deadline) throw new Error("RouterOS reply deadline exceeded");
       const sentence = await withTimeout(
-        this.reader.readSentence(),
+        this.reader.readSentence(replyEncoding),
         Math.min(this.config.commandTimeoutMs, deadline - Date.now()),
         "Perintah RouterOS melewati batas waktu",
       );
       if(maxReplyBytes !== undefined) {
-        for(const word of sentence) replyBytes += Buffer.byteLength(word) + 5;
+        for(const word of sentence) replyBytes += Buffer.byteLength(word, replyEncoding) + 5;
         if(replyBytes > maxReplyBytes) throw new Error("RouterOS audit reply byte cap exceeded");
       }
       const [type, ...parts] = sentence;
@@ -133,14 +139,21 @@ export class RouterOsClient {
       if (type === "!empty") continue;
       if (type === "!re") {
         if (rows.length < rowLimit) rows.push(attributes);
+        else truncated = true;
         continue;
       }
-      if (type === "!done") return { rows, done: attributes };
-      if (type === "!trap" || type === "!fatal") {
-        throw new RouterOsError(
-          attributes.message ?? `RouterOS mengembalikan ${type}`,
-          attributes.category,
-        );
+      if (type === "!done") {
+        if (trap) throw trap;
+        return { rows, done: attributes, truncated };
+      }
+      if (type === "!trap") {
+        // RouterOS still sends !done, which belongs to this command.
+        trap ??= new RouterOsError(attributes.message ?? "RouterOS mengembalikan !trap", attributes.category);
+        continue;
+      }
+      if (type === "!fatal") {
+        this.close();
+        throw new RouterOsError(attributes.message ?? "RouterOS mengembalikan !fatal", attributes.category);
       }
       throw new Error(`Jenis reply RouterOS tidak dikenal: ${type ?? "kosong"}`);
     }

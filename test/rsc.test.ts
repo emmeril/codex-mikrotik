@@ -32,20 +32,22 @@ const base="codex-audit-"+"a".repeat(32);
 const name=base+".rsc";
 function mockExport(content:string,failRead=false){
  const calls:string[]=[];let file=false;
+ const bytes = Buffer.from(content);
  const run=async(command:string,options:CommandOptions):Promise<RouterOsRecord[]>=>{
   calls.push(command);
   if(command==="/export"){assert.equal(options.attributes?.file,base);assert.equal(options.attributes?.terse,"");assert.ok(!Object.hasOwn(options.attributes??{},"show-sensitive"));file=true;return [];}
-  if(command==="/file/print"){assert.deepEqual(options.queries,["?name="+name]);return file?[{".id":"*A",name,size:String(Buffer.byteLength(content)),...(options.proplist?.includes("contents")?{contents:failRead?"short":content}:{})}]:[];}
-  if(command==="/file/read"){assert.equal(options.attributes?.file,name);if(failRead)throw new Error("secret error");const offset=Number(options.attributes?.offset),length=Number(options.attributes?.["chunk-size"]);return [{data:content.slice(offset,offset+length)}];}
+  if(command==="/file/print"){assert.deepEqual(options.queries,["?name="+name]);return file?[{".id":"*A",name,size:String(bytes.length),...(options.proplist?.includes("contents")?{contents:failRead?"short":bytes.toString(options.replyEncoding)}:{})}]:[];}
+  if(command==="/file/read"){assert.equal(options.attributes?.file,name);if(failRead)throw new Error("secret error");const offset=Number(options.attributes?.offset),length=Number(options.attributes?.["chunk-size"]);return [{data:bytes.subarray(offset,offset+length).toString(options.replyEncoding)}];}
   if(command==="/file/remove"){assert.equal(options.attributes?.[".id"],"*A");file=false;return [];}
   throw new Error("unexpected command");
  };
  return {run,calls,exists:()=>file};
 }
 test("API export uses bounded chunks and cleans exact file",async()=>{
- const body=header+"/ip dns set allow-remote-requests=yes\n"+"#".repeat(40000);
+ const prefix = header + "/ip dns set allow-remote-requests=yes\n#";
+ const body = prefix.padEnd(32767, "x") + "é\n";
  const m=mockExport(body);
- assert.equal(await readTemporaryExport(m.run,"7.25",base),body);
+ assert.equal(await readTemporaryExport(m.run,"7.13 (stable)",base),body);
  assert.equal(m.calls.filter(c=>c==="/file/read").length,2);assert.equal(m.exists(),false);
 });
 test("legacy API verifies inline size and removes file on read failure",async()=>{

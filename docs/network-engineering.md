@@ -148,14 +148,14 @@ Contoh membaca default route IPv4 tanpa bergantung pada nama tabel versi tertent
 
 Hasil ini belum mencakup policy routing, route yang lebih spesifik atau IPv6. Tambahkan pemeriksaan tabel/mark dan gateway operasional sesuai versi sebelum menilai jalur probe.
 
-`mikrotik_query` dan `mikrotik_inspect` menerima `limit` 1 sampai 1000, default 100. Client juga membatasi jumlah baris tersimpan dengan `MIKROTIK_MAX_ROWS`; batas efektif memakai nilai yang lebih kecil. Karena itu, `count < limit` pun tidak menjamin hasil lengkap bila batas server lebih rendah. `count` adalah jumlah baris yang dikembalikan, bukan total sesi atau perangkat.
+`mikrotik_query` dan `mikrotik_inspect` menerima `limit` 1 sampai 1000, default 100. Untuk pembacaan daftar, `effective_limit` adalah nilai yang lebih kecil antara `limit` dan `MIKROTIK_MAX_ROWS`. `count` menghitung baris yang dikembalikan. `truncated` menandai apakah client membuang baris di atas batas itu. Laporkan cakupan filter, menu dan waktu pembacaan sebelum memakai angka tersebut sebagai total.
 
 `limit` membatasi baris yang disimpan oleh client, bukan menjamin RouterOS hanya memproses atau mengirim sebanyak itu. Gunakan filter di router untuk mengurangi cakupan, terutama untuk lease, log, connection tracking dan tabel routing besar. Jangan mengatasi hasil terpotong dengan membaca seluruh tabel tanpa alasan.
 
 | Hasil pembacaan | Pelaporan dan tindak lanjut |
 | --- | --- |
 | Berhasil, `rows=[]` | Tidak ada baris yang cocok pada pembacaan itu; periksa filter, menu dan target sebelum menyatakan fitur tidak dikonfigurasi |
-| Jumlah baris mencapai batas | Hasil mungkin terpotong; persempit filter sebelum menyebut jumlah total |
+| `truncated=true` | Client menerima lebih banyak baris daripada yang dikembalikan. Persempit filter sebelum menyebut jumlah total. |
 | Field tidak ada atau `null` | Nilai belum tersedia atau belum terverifikasi; jangan menggantinya dengan nol atau konfigurasi |
 | Menu/parameter tidak didukung | Catat error serta versi/package; gunakan sumber dan menu yang sesuai |
 | Izin ditolak atau path sensitif diblokir | Bukti belum diperoleh karena pembatasan akses; jangan menaikkan izin otomatis |

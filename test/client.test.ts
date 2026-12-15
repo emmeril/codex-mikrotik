@@ -41,6 +41,7 @@ test("falls back to pre-6.43 challenge login", async (context) => {
   const server = await mockServer(async (socket, reader) => {
     await reader.readSentence();
     socket.write(encodeSentence(["!trap", "=message=unknown parameter"]));
+    socket.write(encodeSentence(["!done"]));
     assert.deepEqual(await reader.readSentence(), ["/login"]);
     socket.write(encodeSentence(["!done", `=ret=${challenge}`]));
     assert.deepEqual(await reader.readSentence(), [
@@ -53,9 +54,8 @@ test("falls back to pre-6.43 challenge login", async (context) => {
     socket.write(encodeSentence(["!re", "=version=6.42.12"]));
     socket.write(encodeSentence(["!done"]));
   });
-  context.after(() => server.close());
-
   const client = new RouterOsClient(configFor(server));
+  context.after(() => { client.close(); server.close(); });
   await client.connect();
   assert.deepEqual(await client.command("/system/resource/print"), [
     { version: "6.42.12" },

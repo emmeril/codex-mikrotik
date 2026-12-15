@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createMikrotikMcpServer } from "../src/mcp-server.js";
 import { READ_ONLY_TOOL_NAMES, AUDIT_MAINTENANCE_TOOL_NAMES } from "../src/network-engineer.js";
+import { encodeSentence, SentenceReader } from "../src/protocol.js";
 
 test("MCP clients discover diagnosis tools, instructions and offline runbooks without router credentials", async (context) => {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -18,8 +24,9 @@ test("MCP clients discover diagnosis tools, instructions and offline runbooks wi
   assert.match(client.getInstructions() ?? "", /audit parsial/);
   assert.match(client.getInstructions() ?? "", /Jangan membuka sensitive read otomatis/);
   const { tools } = await client.listTools();
-  assert.ok(tools.some(t=>t.name==="mikrotik_execute"));
-  assert.ok(!tools.some(t=>["mikrotik_prepare_change","mikrotik_commit_change"].includes(t.name)));
+  const readme = await readFile(new URL("../README.md", import.meta.url), "utf8");
+  const documented = Array.from(readme.matchAll(/^\| `(mikrotik_[a-z_]+)` \|/gm), ([, name]) => name);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), documented.sort());
   for (const name of READ_ONLY_TOOL_NAMES) {
     const tool = tools.find((candidate) => candidate.name === name);
     assert.ok(tool, name);
@@ -60,4 +67,144 @@ test("MCP clients discover diagnosis tools, instructions and offline runbooks wi
   }
   const invalid = await client.callTool({ name: "mikrotik_ping", arguments: { address: "192.0.2.1", count: 100 } });
   assert.equal(invalid.isError, true);
+});
+
+test("stdio export, hybrid audit and confirmed address creation work through native API", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "codex-mikrotik-test-"));
+  const localRsc = join(directory, "router.rsc");
+  const initialExport = "# 2026-12-15 by RouterOS 7.25\n/ip dns set allow-remote-requests=no\n";
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(localRsc, initialExport);
+
+  const failures: unknown[] = [];
+  const address = "10.10.10.1/24";
+  let added = false;
+  let removedFiles = 0;
+  let file: { name: string; contents: string } | undefined;
+  const router = createServer(async socket => {
+    const reader = new SentenceReader(socket);
+    const send = (...words: string[]) => socket.write(encodeSentence(words));
+    try {
+      assert.deepEqual(await reader.readSentence(), ["/login", "=name=mock", "=password=mock"]);
+      send("!done");
+      while (true) {
+        const sentence = await reader.readSentence().catch(() => null);
+        if (!sentence) break;
+        const [command, ...words] = sentence;
+        let result: string[] = [];
+        switch (command) {
+          case "/system/identity/print": send("!re", "=name=fixture"); break;
+          case "/system/resource/print": send("!re", "=version=7.25 (stable)", "=board-name=fixture"); break;
+          case "/ip/route/getall":
+            assert.ok(words.includes("?dst-address=0.0.0.0/0"));
+            for (const id of ["*1", "*2", "*3"]) send("!re", `=.id=${id}`);
+            break;
+          case "/ip/address/print":
+            if (added) send("!re", "=.id=*2", `=address=${address}`, "=interface=ether3");
+            break;
+          case "/export": {
+            assert.equal(file, undefined);
+            const match = words.find(word => word.startsWith("=file="))?.match(/^=file=(codex-audit-[0-9a-f]{32})$/);
+            assert.ok(match);
+            assert.ok(words.includes("=terse="));
+            const contents = initialExport + (added ? `/ip address add address=${address} interface=ether3\n` : "");
+            file = { name: `${match[1]}.rsc`, contents };
+            break;
+          }
+          case "/file/print":
+            if (file && words.includes(`?name=${file.name}`)) send("!re", "=.id=*1", `=name=${file.name}`, `=size=${Buffer.byteLength(file.contents)}`);
+            break;
+          case "/file/read":
+            assert.ok(file && words.includes(`=file=${file.name}`) && words.includes("=offset=0"));
+            result = [`=data=${file.contents}`];
+            break;
+          case "/file/remove":
+            assert.ok(file && words.includes("=.id=*1"));
+            file = undefined;
+            removedFiles++;
+            break;
+          case "/ip/address/add":
+            assert.ok(!added && words.includes(`=address=${address}`) && words.includes("=interface=ether3"));
+            added = true;
+            result = ["=ret=*2"];
+            break;
+          default: assert.ok(command?.endsWith("/print"), command);
+        }
+        send("!done", ...result);
+      }
+    } catch (error) {
+      failures.push(error);
+      socket.destroy();
+    }
+  });
+  await new Promise<void>(resolve => router.listen(0, "127.0.0.1", resolve));
+  const endpoint = router.address();
+  assert.ok(endpoint && typeof endpoint !== "string");
+  const client = new Client({ name: "readme-stdio-test", version: "1" });
+  context.after(async () => {
+    await client.close();
+    await new Promise<void>(resolve => router.close(() => resolve()));
+    assert.deepEqual(failures, []);
+  });
+  await client.connect(new StdioClientTransport({
+    command: process.execPath,
+    args: ["--import", "tsx", "src/server.ts"],
+    env: {
+      MIKROTIK_HOST: "127.0.0.1", MIKROTIK_PORT: String(endpoint.port), MIKROTIK_USERNAME: "mock", MIKROTIK_PASSWORD: "mock",
+      MIKROTIK_MAX_ROWS: "2", MIKROTIK_WRITE_ENABLED: "true", MIKROTIK_AUDIT_SCRIPT_SOURCE_ENABLED: "true",
+      MIKROTIK_EXPORT_ENABLED: "true", MIKROTIK_EXPORT_API_TEMP_FILES: "true", MIKROTIK_EXPORT_LOCAL_RSC: localRsc,
+    },
+  }));
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const result = await client.callTool({ name, arguments: args });
+    const [output] = result.content as Array<{ text: string }>;
+    assert.equal(result.isError ?? false, false, output?.text);
+    return JSON.parse(output!.text);
+  };
+
+  const query = await call("mikrotik_query", { command: "/ip/route/getall", queries: ["?dst-address=0.0.0.0/0"], proplist: [".id"], limit: 10 });
+  assert.equal(query.count, 2);
+  assert.equal(query.effective_limit, 2);
+  assert.equal(query.truncated, true);
+  const offline = await call("mikrotik_parse_rsc");
+  assert.equal(offline.source, "local_file");
+  const before = await call("mikrotik_export_config");
+  assert.equal(before.status, "PARSED");
+  assert.equal((await call("mikrotik_config_context", { export_id: before.export_id })).statement_count, 1);
+  const search = await call("mikrotik_config_search", { export_id: before.export_id, menu: "/ip" });
+  assert.equal(search.rows[0].fields["allow-remote-requests"], "no");
+  const audit = await call("mikrotik_audit_hybrid", { export_id: before.export_id, domain: "addressing" });
+  const verified = await call("mikrotik_audit_hybrid", { export_id: before.export_id, audit_id: audit.audit_id, mode: "verify" });
+  assert.equal(verified.api.audit_id, audit.audit_id);
+  for (const name of ["mikrotik_script_audit", "mikrotik_scheduler_audit"]) {
+    const automation = await call(name, { audit_id: audit.audit_id });
+    assert.equal(automation.evidence.source_inventory_complete, true);
+  }
+  const coverage = await call("mikrotik_audit_verify", { audit_id: audit.audit_id });
+  assert.equal(coverage.full_system_verified, false);
+
+  const change = { command: "/ip/address/add", attributes: { address, interface: "ether3" } };
+  assert.equal((await call("mikrotik_validate_config", change)).allowed, true);
+  const refused = await client.callTool({ name: "mikrotik_execute", arguments: { ...change, confirm: false } });
+  assert.equal(refused.isError, true);
+  assert.equal(added, false);
+  assert.equal(removedFiles, 2);
+  const written = await call("mikrotik_execute", { ...change, confirm: true });
+  assert.equal(written.verification.status, "OBSERVED_FIELDS");
+  const addresses = await call("mikrotik_inspect", { target: "ip_addresses", limit: 1 });
+  assert.equal(addresses.count, 1);
+  assert.equal(addresses.truncated, false);
+
+  const freshAudit = await call("mikrotik_full_audit", { domain: "addressing" });
+  for (const name of ["mikrotik_topology", "mikrotik_dependency_map"]) {
+    const result = await call(name, { audit_id: freshAudit.audit_id });
+    assert.deepEqual(result.edges, [{ from: address, to: "ether3", kind: "assigned_to" }]);
+  }
+  const auditDiff = await call("mikrotik_config_diff", { before: audit.audit_id, after: freshAudit.audit_id });
+  assert.deepEqual(auditDiff.changes.map((change: { menu: string }) => change.menu), ["/ip/address"]);
+  const after = await call("mikrotik_refresh_context");
+  const diff = await call("mikrotik_export_diff", { before: before.export_id, after: after.export_id });
+  assert.deepEqual(diff.changed, [{ menu: "/ip/address", before_count: 0, after_count: 1 }]);
+  assert.equal(removedFiles, 4);
+  assert.equal(file, undefined);
 });

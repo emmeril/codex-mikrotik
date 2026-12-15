@@ -55,9 +55,10 @@ export class SentenceReader {
     });
     stream.on("error", (error) => this.fail(error));
     stream.on("end", () => this.fail(new Error("Koneksi RouterOS ditutup")));
+    stream.on("close", () => this.fail(new Error("Koneksi RouterOS ditutup")));
   }
 
-  async readSentence(): Promise<string[]> {
+  async readSentence(encoding: BufferEncoding = "utf8"): Promise<string[]> {
     const words: string[] = [];
     while (true) {
       const length = await this.readLength();
@@ -65,7 +66,7 @@ export class SentenceReader {
       if (length > MAX_WORD_BYTES) {
         throw new Error(`Word RouterOS terlalu besar: ${length} byte`);
       }
-      words.push((await this.readBytes(length)).toString("utf8"));
+      words.push((await this.readBytes(length)).toString(encoding));
     }
   }
 

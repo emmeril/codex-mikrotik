@@ -49,8 +49,8 @@ test("write preflight denies unknown, dynamic, missing evidence and unreviewed a
 test("knowledge is an offline reference index",()=>{assert.ok(knowledge("scheduler").matches.length);assert.match(knowledge("scheduler").official_manual,/manual.mikrotik.com/);});
 
 test("post-write verification distinguishes observed fields from unverified service",async()=>{
- const r=await verifyAppliedChange("/queue/simple/set",{".id":"*1","max-limit":"5M/5M"},config,read({"/queue/simple":[{".id":"*1","max-limit":"5M/5M"}]}));
+ const r=await verifyAppliedChange("/queue/simple/set",{".id":"*1","max-limit":"5M/5M"},config,undefined,read({"/queue/simple":[{".id":"*1","max-limit":"5M/5M"}]}));
  assert.equal(r.status,"OBSERVED_FIELDS");
- const partial=await verifyAppliedChange("/queue/simple/set",{".id":"*1","max-limit":"5M/5M"},config,read({"/queue/simple":[{".id":"*1","max-limit":"10M/10M"}]}));
+ const partial=await verifyAppliedChange("/queue/simple/set",{".id":"*1","max-limit":"5M/5M"},config,undefined,read({"/queue/simple":[{".id":"*1","max-limit":"10M/10M"}]}));
  assert.equal(partial.status,"PARTIAL");
 });

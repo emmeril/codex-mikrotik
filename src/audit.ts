@@ -284,15 +284,22 @@ export async function requireAuditForWrite(command:string,attributes:Attributes,
   return result.fingerprint;
 }
 
-export async function verifyAppliedChange(command:string,attributes:Attributes,config:RouterOsConfig,reader=makeReader(config)){
+export async function verifyAppliedChange(command:string,attributes:Attributes,config:RouterOsConfig,addedId?:string,reader=makeReader(config)){
   const menu=command.slice(0,command.lastIndexOf("/")),action=command.slice(command.lastIndexOf("/")+1);
   const s=Object.values(AUDIT_DOMAINS).flat().find(s=>s.menu===menu);
   if(!s)return {status:"UNVERIFIED",reason:"Menu outside audit catalog"};
   try{
     const evidence=await scan(reader,s,Math.min(config.maxRows,512),s.ros??0);
     if(evidence.status!=="VERIFIED")return {status:"UNVERIFIED",menu,reason:"Post-write read incomplete"};
-    const selector=attributes[".id"]??attributes.numbers;
-    const matches=action==="add"?evidence.rows.filter(r=>typeof attributes.name==="string"?r.name===attributes.name:menu==="/ip/firewall/address-list"&&r.list===attributes.list&&r.address===attributes.address):evidence.rows.filter(r=>r[".id"]===selector);
+    const selector = action === "add" && addedId && /^\*[0-9a-f]+$/i.test(addedId)
+      ? addedId
+      : attributes[".id"] ?? attributes.numbers;
+    const matches = evidence.rows.filter(row => {
+      if (selector !== undefined) return row[".id"] === selector;
+      if (action !== "add") return false;
+      if (typeof attributes.name === "string") return row.name === attributes.name;
+      return menu === "/ip/firewall/address-list" && row.list === attributes.list && row.address === attributes.address;
+    });
     if(action==="remove")return {status:matches.length===0?"OBSERVED_REMOVED":"UNVERIFIED",menu,observed_at:evidence.observed_at};
     if(matches.length!==1)return {status:"UNVERIFIED",menu,reason:"Exact unique object not observed"};
     const row=matches[0]!;

@@ -59,15 +59,16 @@ export async function inspectRouter(
   target: keyof typeof INSPECTION_TARGETS | "router",
   limit: number,
 ): Promise<unknown> {
+  const config = loadConfig();
   return withClient(async (client) => {
     if (target === "router") {
       const identity = await client.command("/system/identity/print", { limit: 1 });
       const resource = await client.command("/system/resource/print", { limit: 1 });
       return { observed_at: new Date().toISOString(), identity: identity[0] ?? {}, resource: resource[0] ?? {} };
     }
-    const rows = await client.command(INSPECTION_TARGETS[target], { limit });
-    return { observed_at: new Date().toISOString(), target, count: rows.length, limit, rows };
-  });
+    const { rows, truncated } = await client.commandReply(INSPECTION_TARGETS[target], { limit });
+    return { observed_at: new Date().toISOString(), target, count: rows.length, limit, effective_limit: Math.min(limit, config.maxRows), truncated, rows };
+  }, config);
 }
 
 export async function runReadCommand(
@@ -84,8 +85,9 @@ export async function runReadCommand(
   }
   return withClient(
     async (client) => {
-      const rows = await client.command(command, options);
-      return { observed_at: new Date().toISOString(), command, count: rows.length, limit: options.limit ?? config.maxRows, rows };
+      const { rows, truncated } = await client.commandReply(command, options);
+      const limit = options.limit ?? config.maxRows;
+      return { observed_at: new Date().toISOString(), command, count: rows.length, limit, effective_limit: Math.min(limit, config.maxRows), truncated, rows };
     },
     config,
   );
@@ -105,8 +107,8 @@ export async function runWriteCommand(
   validateWriteOperation(command, attributes);
   const fingerprint = await requireHybridForWrite(command, attributes, config);
   if(expectedEvidence !== undefined && expectedEvidence !== fingerprint) throw new Error("Audit evidence changed since preview; prepare and approve again");
-  const rows = await withClient(client => client.command(command, { attributes, limit: 20 }), config);
-  return { command, status: "done", rows, verification: await verifyAppliedChange(command, attributes, config) };
+  const { rows, done } = await withClient(client => client.commandReply(command, { attributes, limit: 20 }), config);
+  return { command, status: "done", rows, verification: await verifyAppliedChange(command, attributes, config, done.ret) };
 }
 
 export function validateWriteOperation(
