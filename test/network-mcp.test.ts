@@ -51,6 +51,8 @@ test("MCP clients discover diagnosis tools, instructions and offline runbooks wi
   assert.match(String(resource.contents[0]?.text), /bukan internet sehat/);
   const offline = await client.callTool({ name: "mikrotik_knowledge", arguments: { query: "scheduler" } });
   assert.ok(!offline.isError);
+  const exportTool=tools.find(t=>t.name==="mikrotik_export_config");
+  assert.ok(exportTool?.annotations?.readOnlyHint);
   const invalid = await client.callTool({ name: "mikrotik_ping", arguments: { address: "192.0.2.1", count: 100 } });
   assert.equal(invalid.isError, true);
 });

@@ -13,6 +13,7 @@ Fitur utama:
 - query `/print` atau `/getall` untuk menu RouterOS lain
 - monitor rate link aktual, trafik RX/TX, dan ping terbatas tanpa mengubah konfigurasi
 - panduan diagnosis routing, VLAN, firewall, DHCP/DNS, Hotspot/PPPoE, VPN, queue dan Wi-Fi melalui `mikrotik_guide`
+- Export-First hybrid audit: konfigurasi statis .rsc melalui SSH terverifikasi, lalu validasi API
 - engine audit A–Z, analisis otomatisasi, peta dependency, topologi, perbandingan snapshot, dan validasi bukti
 - operasi tulis mati secara default, dibatasi ke aksi yang diizinkan, dan wajib melewati audit gate
 - path yang lazim berisi password, private key, atau secret diblokir secara default
@@ -111,6 +112,13 @@ Tool yang tersedia:
 | `mikrotik_knowledge` | Indeks runbook lokal dan rujukan resmi | Aktif |
 | `mikrotik_validate_config` | Preflight perubahan berdasarkan data aktual | Aktif |
 | `mikrotik_audit_verify` | Verifikasi cakupan bukti audit | Aktif |
+| `mikrotik_export_config` | Capture root export melalui SSH dan parsing lokal | Opt-in SSH |
+| `mikrotik_parse_rsc` | Parse file offline yang dikonfigurasi administrator | Lokal |
+| `mikrotik_config_context` | Inventaris menu export dan cakupan | Aktif |
+| `mikrotik_config_search` | Cari proyeksi konfigurasi dan hook per menu | Aktif |
+| `mikrotik_export_diff` | Bandingkan dua export router yang sama | Aktif |
+| `mikrotik_refresh_context` | Ambil export baru | Opt-in SSH |
+| `mikrotik_audit_hybrid` | Gabungkan export dan audit API | Aktif |
 | `mikrotik_execute` | `add`, `set`, `remove`, `enable`, `disable`, `move`, `reset-counters` | Nonaktif |
 
 Alur diagnosis, contoh input tool, batas kesimpulan dan aktivasi dijelaskan dalam [panduan network engineering](docs/network-engineering.md). Rate Ethernet aktual berasal dari monitor, sedangkan `speed` pada hasil konfigurasi tidak membuktikan hasil negosiasi link.
@@ -123,7 +131,7 @@ Ubah `.env` lalu mulai ulang sesi Codex:
 MIKROTIK_WRITE_ENABLED=true
 ```
 
-Tool tulis stdio mewajibkan `confirm=true` pada setiap panggilan, audit gate yang membaca ulang target dan otomatisasi, serta menolak aksi di luar allowlist atau katalog perubahan yang didukung. Untuk HTTP, persetujuan administrator lokal tetap diperlukan melalui `mikrotik_prepare_change` dan `mikrotik_commit_change`; fingerprint bukti yang berubah mengharuskan preview baru. Baca [panduan audit engine](docs/audit-engine.md) sebelum mengaktifkan izin tulis. Perintah seperti reboot, shutdown, reset configuration, dan install package tidak tersedia.
+Gate tulis kini juga mewajibkan export SSH baru; lihat [pengaturan Export-First](docs/export-first.md). Tool tulis stdio mewajibkan `confirm=true` pada setiap panggilan, audit gate yang membaca ulang target dan otomatisasi, serta menolak aksi di luar allowlist atau katalog perubahan yang didukung. Untuk HTTP, persetujuan administrator lokal tetap diperlukan melalui `mikrotik_prepare_change` dan `mikrotik_commit_change`; fingerprint bukti yang berubah mengharuskan preview baru. Baca [panduan audit engine](docs/audit-engine.md) sebelum mengaktifkan izin tulis. Perintah seperti reboot, shutdown, reset configuration, dan install package tidak tersedia.
 
 Contoh permintaan yang cukup spesifik:
 
@@ -191,6 +199,8 @@ Server memakai stdio untuk MCP. Jangan menulis log biasa ke stdout karena dapat 
 Audit bukan sekadar membaca satu menu. AI harus mengumpulkan bukti dari seluruh domain yang berlaku, menelusuri otomatisasi dan dependency, lalu memvalidasi cakupan sebelum memberikan kesimpulan.
 
 ### Alur audit
+
+Untuk audit sistem, gunakan [Export-First](docs/export-first.md) terlebih dahulu. Setelah identitas router terverifikasi, ambil `mikrotik_export_config`, telusuri semua menu dan hook melalui `mikrotik_config_search`, kemudian gunakan `mikrotik_audit_hybrid` per domain dengan export_id yang sama. Langkah API-only berikut tetap tersedia untuk bukti lokal, bukan pengganti export-first.
 
 1. Mulai `mikrotik_full_audit` dengan `domain=system` untuk memverifikasi identitas dan versi router.
 2. Gunakan `audit_id` yang sama untuk setiap domain pada daftar coverage, termasuk interface, switching, addressing, routing, firewall, queues, Hotspot/PPP, VPN, IPv6, management, wireless, fitur tambahan dan automation.

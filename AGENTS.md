@@ -31,3 +31,5 @@ Use the project skill [$codex-mikrotik](.agents/skills/codex-mikrotik/SKILL.md) 
 - Report what was tested and any remaining uncertainty. Building `dist` does not update an already-running MCP or Telegram process; state whether activation happened.
 
 - Use the programmatic audit tools in `src/audit.ts` for catalog evidence, automation and preflight. Never weaken the shared write gate to make a preview pass. See `docs/audit-engine.md` for limits and local review policy.
+
+- Use Export-First hybrid audit for systemic diagnosis. Read `docs/export-first.md`; no raw RSC in model context, no import/execution. Fresh pinned SSH export plus live API preflight is mandatory for supported writes.

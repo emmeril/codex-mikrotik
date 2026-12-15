@@ -45,3 +45,7 @@ Ikuti [AGENTS.md](../../../AGENTS.md). Gunakan [panduan diagnosis](../../../docs
 ## Engine audit
 
 Ikuti [panduan engine audit](../../../docs/audit-engine.md). Gunakan `mikrotik_full_audit` per domain dengan audit_id yang sama, `mikrotik_script_audit`/`mikrotik_scheduler_audit`, `mikrotik_audit_verify`, `mikrotik_dependency_map` dan bukti tambahan untuk celah. `mikrotik_knowledge` memberi indeks rujukan, bukan dokumentasi live. Untuk perubahan panggil `mikrotik_validate_config`; gate server memeriksa ulang sebelum tulis. Dilarang bypass gate atau menganggap ringkasan leksikal membuktikan semantik script.
+
+## Export-First hybrid audit (wajib)
+
+Setelah identitas API, gunakan `mikrotik_export_config`, `mikrotik_config_context`, `mikrotik_config_search` termasuk menu di luar katalog dan automation, lalu `mikrotik_audit_hybrid` per domain serta mode verify. Export gagal berarti audit parsial, bukan alasan menebak; file lokal tidak membuktikan router live. Gate tulis membutuhkan export SSH baru dan preflight API. Lihat [panduan Export-First](../../../docs/export-first.md).

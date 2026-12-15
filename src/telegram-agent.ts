@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as z from "zod/v4";
 import { runWriteCommand, validateWriteOperation } from "./tools.js";
-import { requireAuditForWrite } from "./audit.js";
+import { requireHybridForWrite } from "./export-audit.js";
 import { NETWORK_ENGINEER_INSTRUCTIONS, READ_ONLY_TOOL_NAMES } from "./network-engineer.js";
 
 export type RouterOsScalar = string | number | boolean;
@@ -375,7 +375,7 @@ export class CodexTelegramAgent implements TelegramAgentService {
       }));
       for (const operation of operations) {
         validateWriteOperation(operation.command, operation.attributes);
-        try { operation.evidenceFingerprint = await requireAuditForWrite(operation.command, operation.attributes); }
+        try { operation.evidenceFingerprint = await requireHybridForWrite(operation.command, operation.attributes); }
         catch(error){return {text:parsed.message+"\n\n"+(error instanceof Error?error.message:"Audit gate blocked change"),pendingChanges:[]};}
       }
       pendingChanges.push(this.#pending.create(chatId, userId, change.summary, operations));

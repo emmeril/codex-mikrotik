@@ -1,4 +1,5 @@
-import { auditDomain, AUDIT_DOMAIN_NAMES, verifyAudit, snapshotTopology, dependencyMap, diffSnapshots, knowledge, validateConfigChange, requireAuditForWrite } from "./audit.js";
+import { auditDomain, AUDIT_DOMAIN_NAMES, verifyAudit, snapshotTopology, dependencyMap, diffSnapshots, knowledge } from "./audit.js";
+import { refreshExport, parseLocalExport, configContext, configSearch, exportDiff, hybridAudit, hybridVerify, validateHybridChange, requireHybridForWrite } from "./export-audit.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod/v4";
 import { monitorEthernet, monitorTraffic, pingRouter } from "./diagnostics.js";
@@ -32,6 +33,37 @@ export function createMikrotikMcpServer(
 
   const auditAnnotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true };
   const auditId = z.string().uuid();
+  const exportId = z.string().uuid();
+  const rowLimit = z.number().int().min(1).max(1000).default(128);
+  for(const name of ["mikrotik_export_config","mikrotik_refresh_context"] as const){
+    server.registerTool(name,{
+      description:"Capture fresh root RouterOS terse export via fixed SSH command; parse locally and return only safe inventory, never raw RSC. Requires local pinned SSH configuration.",
+      inputSchema:{},annotations:auditAnnotations,
+    },async ()=>toolResult(()=>refreshExport()));
+  }
+  server.registerTool("mikrotik_parse_rsc",{
+    description:"Parse the administrator-configured local RSC file only, no caller path or raw source. Offline context cannot authorize live changes.",
+    inputSchema:{},annotations:auditAnnotations,
+  },async ()=>toolResult(()=>parseLocalExport()));
+  server.registerTool("mikrotik_config_context",{
+    description:"Get static export inventory including menus outside live API catalog, parser gaps and automation count.",
+    inputSchema:{export_id:exportId},annotations:auditAnnotations,
+  },async ({export_id})=>toolResult(()=>configContext(export_id)));
+  server.registerTool("mikrotik_config_search",{
+    description:"Page safe static RSC field projections and structural script hints by menu prefix; no raw export or selectors.",
+    inputSchema:{export_id:exportId,menu:z.string().min(1).max(150),offset:z.number().int().min(0).max(12000).default(0),limit:z.number().int().min(1).max(50).default(25)},
+    annotations:auditAnnotations,
+  },async ({export_id,menu,offset,limit})=>toolResult(()=>configSearch(export_id,menu,offset,limit)));
+  server.registerTool("mikrotik_export_diff",{
+    description:"Compare two live export contexts of the same verified router. Report changed menus without raw secrets.",
+    inputSchema:{before:exportId,after:exportId},annotations:auditAnnotations,
+  },async ({before,after})=>toolResult(()=>exportDiff(before,after)));
+  server.registerTool("mikrotik_audit_hybrid",{
+    description:"Export-first live API audit. Start with domain=system and export_id, continue all domains using returned audit_id; mode=verify combines coverage after collection.",
+    inputSchema:{export_id:exportId,audit_id:auditId.optional(),mode:z.enum(["collect","verify"]).default("collect"),domain:z.enum(AUDIT_DOMAIN_NAMES as [string,...string[]]).default("system"),row_limit:rowLimit},
+    annotations:auditAnnotations,
+  },async ({export_id,audit_id,mode,domain,row_limit})=>toolResult(()=>mode==="verify"?(audit_id?hybridVerify(export_id,audit_id):Promise.reject(new Error("audit_id required for verify"))):hybridAudit(export_id,domain,audit_id,row_limit)));
+
   server.registerTool("mikrotik_full_audit", {
     title: "Collect one bounded A-Z audit domain",
     description: "Start with domain=system then use the returned audit_id for every domain in coverage. Reads actual fixed-projection RouterOS menus; no writes. A full audit requires all applicable domains and additional evidence for gaps.",
@@ -68,7 +100,7 @@ export function createMikrotikMcpServer(
   server.registerTool("mikrotik_validate_config",{
     description:"Fresh read-only preflight of exact proposed command, target and automation. Blocked results cannot authorize writes; separate human approval still required.",
     inputSchema:{command:z.string().min(3).max(200),attributes:attributesSchema},annotations:auditAnnotations,
-  },async ({command,attributes})=>toolResult(()=>validateConfigChange(command,attributes)));
+  },async ({command,attributes})=>toolResult(()=>validateHybridChange(command,attributes)));
 
   const interfacesSchema = z.array(z.string().min(1).max(100)).min(1).max(16)
     .describe("Exact interface names discovered from the router, for example ISP-1. No all or comma-separated selectors.");
@@ -182,7 +214,7 @@ export function createMikrotikMcpServer(
       },
       async ({ command, attributes }) => toolResult(async () => {
         validateHttpWrite(command, attributes, config);
-        const evidenceFingerprint = await requireAuditForWrite(command, attributes);
+        const evidenceFingerprint = await requireHybridForWrite(command, attributes);
         return {
           status: "awaiting_local_administrator",
           ...approvals.create(principalForToken(config.bearerToken), command, attributes, evidenceFingerprint),

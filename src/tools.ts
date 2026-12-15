@@ -1,4 +1,5 @@
-import { requireAuditForWrite, verifyAppliedChange } from "./audit.js";
+import { verifyAppliedChange } from "./audit.js";
+import { requireHybridForWrite } from "./export-audit.js";
 import { RouterOsClient, type CommandOptions } from "./client.js";
 import { loadConfig, type RouterOsConfig } from "./config.js";
 
@@ -102,7 +103,7 @@ export async function runWriteCommand(
     );
   }
   validateWriteOperation(command, attributes);
-  const fingerprint = await requireAuditForWrite(command, attributes, config);
+  const fingerprint = await requireHybridForWrite(command, attributes, config);
   if(expectedEvidence !== undefined && expectedEvidence !== fingerprint) throw new Error("Audit evidence changed since preview; prepare and approve again");
   const rows = await withClient(client => client.command(command, { attributes, limit: 20 }), config);
   return { command, status: "done", rows, verification: await verifyAppliedChange(command, attributes, config) };

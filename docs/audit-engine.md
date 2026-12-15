@@ -1,8 +1,8 @@
 # Audit engine A–Z
 
-The nine read-only MCP tools work in stdio, HTTP and Telegram via the shared read-only tool list. They supplement, not replace, packet-path diagnostics and the official RouterOS documentation.
+The nine API-oriented read-only MCP tools work in stdio, HTTP and Telegram via the shared read-only tool list. They supplement, not replace, packet-path diagnostics and the official RouterOS documentation.
 
-1. Call mikrotik_full_audit with domain=system. Retain audit_id and scan every domain listed in coverage (one domain per call). The script/scheduler aliases scan automation and can reuse the ID.
+1. For systemic audits first follow [Export-First](export-first.md). For API-only evidence, call mikrotik_full_audit with domain=system. Retain audit_id and scan every domain listed in coverage (one domain per call). The script/scheduler aliases scan automation and can reuse the ID.
 2. Call mikrotik_audit_verify, mikrotik_topology and mikrotik_dependency_map. Read missing evidence with approved bounded queries; do not invent results. Compare independent snapshots with mikrotik_config_diff (only common verified projections).
 3. Use mikrotik_knowledge for local runbooks and official manual links. It is not a live documentation crawler.
 4. For a proposed change, call mikrotik_validate_config with the exact command and attributes. A denial cannot be bypassed with another write tool. HTTP and Telegram preview preflight and shared runWriteCommand repeat live checks; existing human approval stays mandatory.
@@ -17,7 +17,7 @@ Automation reads fixed metadata by default. A local administrator may opt in wit
 
 ## Write gate (breaking safety behavior)
 
-All writes via the shared execution function now require fresh target/dependency projections and automation inventory, even if previously approved. Only supported catalog change domains are allowed; unknown/high-risk menus are denied. Exact existing RouterOS .id is required for non-add actions. Capped or blocked required menus, invalid/dynamic target, duplicate names or unknown queue types deny the operation.
+All writes via the shared execution function now require a fresh pinned SSH export, matching router identity and fresh target/dependency projections and automation inventory, even if previously approved. Only supported catalog change domains are allowed; unknown/high-risk menus are denied. Exact existing RouterOS .id is required for non-add actions. Capped or blocked required menus, invalid/dynamic target, duplicate names or unknown queue types deny the operation.
 
 Source inventory must be readable through the dedicated opt-in. Nonempty or possibly conflicting automation requires local administrator review. Review actual source and external controllers locally; if the exact menu is appropriate, set MIKROTIK_AUDIT_REVIEWED_AUTOMATION_SHA256 to the review_fingerprint produced by automation scan, and MIKROTIK_AUDIT_REVIEWED_AUTOMATION_MENUS to comma-separated exact menu paths. Restart services. Any source/stable trigger fingerprint drift invalidates the review. Do not automate copying this fingerprint or allow AI to approve it. Missing source, permission, unsupported menu, or oversized/capped data cannot be overridden by the fingerprint. For unsupported changes use a separate local administrator workflow.
 

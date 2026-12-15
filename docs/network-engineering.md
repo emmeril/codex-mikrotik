@@ -220,3 +220,7 @@ Pengujian memakai server RouterOS tiruan untuk kasus konfigurasi 100 Mbps dengan
 Untuk perubahan alat diagnosis, lakukan verifikasi live read-only pada perangkat yang diizinkan bila diperlukan; misalnya membandingkan rate Ethernet dengan tab Status WinBox. Catat versi serta hasilnya tanpa menyimpan credential. Perubahan dokumentasi saja tidak memerlukan probe router. Hasil verifikasi terdahulu dalam [catatan verifikasi](network-engineering-verification.md) adalah riwayat, bukan bukti pengujian atau status router saat ini.
 
 Membangun `dist` tidak memperbarui proses MCP atau Telegram yang sudah berjalan. Restart proses MCP/bot hanya saat aktivasi diminta dan laporkan apakah aktivasi dilakukan. Klien/plugin mungkin memerlukan reconnect atau refresh tool agar definisi tool baru muncul.
+
+## Export-First
+
+Untuk audit sistem dan rekomendasi konfigurasi, mulai dengan [export hybrid](export-first.md) setelah verifikasi identitas. API saja tidak membuktikan cakupan konfigurasi; telusuri menu di luar katalog yang ditemukan export.
