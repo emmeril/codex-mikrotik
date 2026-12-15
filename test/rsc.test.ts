@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseRsc, exportInventory } from "../src/rsc.js";
-import { sshArguments } from "../src/export-audit.js";
+import { sshArguments, reviewExportAutomation } from "../src/export-audit.js";
 import type { RouterOsConfig } from "../src/config.js";
 const header="# 2026-12-15 12:00:00 by RouterOS 7.25\n";
 test("terse and compact menus, selectors, continuations and script bodies",()=>{
@@ -39,4 +39,15 @@ test("SSH command is fixed, host key pinned, no shell arguments from caller",()=
   assert.equal(args.at(-1),"/export terse");assert.ok(args.includes("StrictHostKeyChecking=yes"));
   assert.throws(()=>sshArguments({...config,host:"-oProxyCommand=evil"},"export",7),/host/);
  }finally{for(const n of names){if(previous[n]===undefined)delete process.env[n];else process.env[n]=previous[n];}}
+});
+
+test("export automation review covers hook outside API catalog and exact menu scope",()=>{
+ const r=parseRsc(header+'/custom feature add name=job on-change="/queue simple set *1 max-limit=1M/1M"\n');
+ assert.ok(r.automation_review_fingerprint);
+ assert.equal(reviewExportAutomation(r,"/queue/simple",{}),false);
+ const env={MIKROTIK_EXPORT_REVIEWED_AUTOMATION_SHA256:r.automation_review_fingerprint!,MIKROTIK_EXPORT_REVIEWED_AUTOMATION_MENUS:"/queue/simple"};
+ assert.equal(reviewExportAutomation(r,"/queue/simple",env),true);
+ assert.equal(reviewExportAutomation(r,"/ip/firewall/filter",env),false);
+ const changed=parseRsc(header+'/custom feature add name=job on-change="/queue simple set *1 max-limit=2M/2M"\n');
+ assert.equal(reviewExportAutomation(changed,"/queue/simple",env),false);
 });

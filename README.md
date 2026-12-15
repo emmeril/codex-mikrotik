@@ -218,7 +218,7 @@ MIKROTIK_AUDIT_SCRIPT_SOURCE_ENABLED=true
 MIKROTIK_SENSITIVE_READ_ENABLED=false
 ```
 
-Analyzer mengembalikan petunjuk struktural, bukan source mentah, dan tidak menjalankan script. Script yang tidak terbaca atau belum ditinjau tidak boleh dianggap aman. Untuk perubahan pada sistem dengan otomatisasi aktif, peninjauan administrator lokal terhadap fingerprint dan cakupan menu diperlukan sesuai [panduan audit engine](docs/audit-engine.md). Jangan menyalin fingerprint secara otomatis.
+Analyzer mengembalikan petunjuk struktural, bukan source mentah, dan tidak menjalankan script. Script yang tidak terbaca atau belum ditinjau tidak boleh dianggap aman. Untuk perubahan pada sistem dengan otomatisasi aktif, peninjauan administrator lokal terhadap fingerprint export dan API serta cakupan menu diperlukan sesuai [panduan audit engine](docs/audit-engine.md). Jangan menyalin fingerprint secara otomatis.
 
 ### Contoh permintaan
 

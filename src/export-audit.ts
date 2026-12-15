@@ -12,6 +12,10 @@ const contexts=new Map<string,Context>();
 type Identity={name:string;version:string;board:string};
 type Context={id:string;created:number;target:string|null;router:Identity|null;source:"ssh"|"local_file";parsed:ParsedRsc};
 const knownMenus=Object.values(AUDIT_DOMAINS).flat().map(s=>s.menu);
+export function reviewExportAutomation(parsed:ParsedRsc,menu:string,env=process.env){
+  const fingerprint=parsed.automation_review_fingerprint;
+  return fingerprint===null || (fingerprint===env.MIKROTIK_EXPORT_REVIEWED_AUTOMATION_SHA256 && (env.MIKROTIK_EXPORT_REVIEWED_AUTOMATION_MENUS??"").split(",").map(s=>s.trim()).includes(menu));
+}
 const target=(c:RouterOsConfig)=>createHash("sha256").update(JSON.stringify([c.host,c.port,c.username,c.tls])).digest("hex");
 function pathEnv(name:string){
   const value=process.env[name];
@@ -83,7 +87,7 @@ function summary(c:Context){
   const inventory=exportInventory(c.parsed,knownMenus);
   return {export_id:c.id,source:c.source,router:c.router,observed_at:new Date(c.created).toISOString(),status:c.parsed.status,version:c.parsed.version,
     statement_count:c.parsed.entries.length,issue_count:c.parsed.issue_count,issues:c.parsed.issues,export_errors:c.parsed.export_errors,
-    inventory,menus_outside_api_catalog:inventory.filter(m=>!m.in_api_catalog).map(m=>m.menu),automation_statements:c.parsed.entries.filter(e=>e.hooks.length).length,
+    inventory,menus_outside_api_catalog:inventory.filter(m=>!m.in_api_catalog).map(m=>m.menu),automation_statements:c.parsed.entries.filter(e=>e.hooks.length).length,automation_review_fingerprint:c.source==="ssh"?c.parsed.automation_review_fingerprint:null,
     note:"Export is static and bounded. Local file is unbound and never authorizes writes. No raw export is returned."};
 }
 export async function refreshExport(){
@@ -109,7 +113,7 @@ export function configSearch(id:string,menu:string,offset=0,limit=25){
   const page=rows.slice(offset,offset+Math.min(limit,50));
   // Page the structural evidence; do not return raw statement fingerprints or text.
   return {export_id:id,menu,total_projected:rows.length,offset,next_offset:offset+page.length<rows.length?offset+page.length:null,
-    rows:page.map(({fingerprint:_,...e})=>e),note:c.parsed.note};
+    rows:page.map(({fingerprint:_,...e})=>e),references:exportEdges({...c.parsed,entries:page}),note:c.parsed.note};
 }
 export function exportDiff(before:string,after:string){
   const a=get(before),b=get(after);
@@ -142,6 +146,8 @@ export async function validateHybridChange(command:string,attributes:Record<stri
   let snapshot:Awaited<ReturnType<typeof captureExport>>;
   try{snapshot=await captureExport(config);}catch(error){return {allowed:false,reasons:[error instanceof Error?error.message:"Export unavailable"],export_status:"BLOCKED"};}
   if(snapshot.parsed.status!=="PARSED")return {allowed:false,reasons:["Static export has missing or unsupported statements; review gaps before change"],export_status:"PARTIAL"};
+  const menu=command.slice(0,command.lastIndexOf("/"));
+  if(!reviewExportAutomation(snapshot.parsed,menu))return {allowed:false,reasons:["Export automation requires local administrator review for the exact menu; existing API review alone does not cover uncatalogued hooks"],export_status:"PARSED",automation_review_fingerprint:snapshot.parsed.automation_review_fingerprint};
   const api=await validateConfigChange(command,attributes,config);
   if(!api.allowed||!("fingerprint" in api)||!api.fingerprint)return {...api,export_status:"PARSED"};
   if(!("router" in api)||!api.router||api.router.name!==snapshot.router.name||api.router.version!==snapshot.router.version||api.router.board!==snapshot.router.board)return {allowed:false,reasons:["Export and API identity differ"],export_status:"BLOCKED"};
