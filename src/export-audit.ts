@@ -1,5 +1,7 @@
+import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { open } from "node:fs/promises";
+import { isIPv4 } from "node:net";
 import { isAbsolute } from "node:path";
 import { booleanValue, loadConfig, type RouterOsConfig } from "./config.js";
 import { RouterOsClient, type CommandOptions, type RouterOsRecord } from "./client.js";
@@ -24,6 +26,7 @@ function pathEnv(name:string){
   return value;
 }
 type ExportCommand = (command:string,options:CommandOptions)=>Promise<RouterOsRecord[]>;
+type DownloadExport = (filename:string, size:number)=>Promise<Buffer>;
 const validName=/^codex-audit-[0-9a-f]{32}$/;
 const bounded={limit:2,maxReplyBytes:MAX_EXPORT_BYTES+65536,totalTimeoutMs:15000};
 const exportEncoding = "latin1" as const;
@@ -37,12 +40,41 @@ function decodeExport(data: Buffer): string {
   }
 }
 
+function legacyFtpDownload(config: RouterOsConfig, port: number, filename: string, size: number): Promise<Buffer> {
+  const { host, username, password } = config;
+  if (!isIPv4(host) || !/^(?:10\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.)/.test(host)) {
+    throw new ExportReadError("Legacy FTP export requires a private IPv4 router address on a trusted management network");
+  }
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new ExportReadError("MIKROTIK_EXPORT_LEGACY_FTP_PORT must be a valid TCP port");
+  if (!validName.test(filename.slice(0, -4)) || !filename.endsWith(".rsc") || /[:\x00-\x1f\x7f]/.test(username) || /[\x00-\x1f\x7f]/.test(password)) {
+    throw new ExportReadError("Legacy FTP export filename or credentials cannot be used safely");
+  }
+
+  return new Promise((resolve, reject) => {
+    const processHandle = execFile("curl", [
+      "--disable", "--config", "-", "--silent", "--proto", "=ftp", "--noproxy", "*",
+      "--ftp-skip-pasv-ip", "--connect-timeout", "8", "--max-time", "20", "--max-filesize", String(size),
+      "--url", `ftp://${host}:${port}/${filename}`,
+    ], { encoding: "buffer", maxBuffer: size, timeout: 25_000, env: { PATH: process.env.PATH ?? "/usr/bin:/bin" } }, (error, stdout) => {
+      if (error) {
+        const reason = error.code === 67 ? "authentication rejected" : error.code === "ENOENT" ? "curl unavailable" : "transfer failed";
+        reject(new ExportReadError(`Legacy FTP export ${reason}`));
+      } else {
+        resolve(stdout);
+      }
+    });
+    // Pass authentication through stdin so it does not appear in arguments or the child environment.
+    processHandle.stdin?.on("error", () => {});
+    processHandle.stdin?.end(`user = ${JSON.stringify(`${username}:${password}`)}\n`);
+  });
+}
+
 async function findFile(run:ExportCommand,name:string){
   const rows=await run("/file/print",{...bounded,queries:["?name="+name],proplist:[".id","name","size"]});
   if(rows.length>1||rows.some(r=>r.name!==name))throw new ExportReadError("Temporary export file name is ambiguous");
   return rows[0];
 }
-export async function readTemporaryExport(run:ExportCommand,version:string,base:string,cleanupRun:ExportCommand=run){
+export async function readTemporaryExport(run:ExportCommand,version:string,base:string,cleanupRun:ExportCommand=run,downloadLegacy?:DownloadExport){
   if(!validName.test(base)||!/^[67]\./.test(version))throw new Error("Invalid internal export name or version");
   const name=base+".rsc";
   if(await findFile(run,name))throw new Error("Temporary export filename already exists");
@@ -71,12 +103,15 @@ export async function readTemporaryExport(run:ExportCommand,version:string,base:
       }
     }else{
       const rows=await run("/file/print",{...bounded,queries:["?name="+name],proplist:[".id","name","contents"],replyEncoding:exportEncoding});
-      const row=rows.length===1?rows[0]:undefined;
-      if(row?.name!==name||row.contents?.length!==size)throw new ExportReadError("Legacy API inline contents unavailable or truncated; full export not supported for this file size");
-      data = Buffer.from(row.contents, exportEncoding);
+      if (rows.length > 1 || rows.some(row => row.name !== name)) throw new ExportReadError("Temporary export file name is ambiguous");
+      const contents = rows[0]?.contents;
+      if (contents?.length === size) data = Buffer.from(contents, exportEncoding);
+      else if (downloadLegacy) data = await downloadLegacy(name, size);
+      else throw new ExportReadError("Legacy API inline contents unavailable or truncated; full export not supported for this file size");
+      if (data.length !== size) throw new ExportReadError("Legacy export byte size does not match native API metadata");
     }
     const after=await findFile(run,name);
-    if(!after||Number(after.size)!==size)throw new ExportReadError("Temporary export file changed or incomplete");
+    if(!after||Number(after.size)!==size||after[".id"]!==file[".id"])throw new ExportReadError("Temporary export file changed or incomplete");
     text = decodeExport(data);
   }catch(error){
     failure=error instanceof ExportReadError?error.message:"API export/read failed; verify RouterOS version, policy and connectivity";
@@ -129,7 +164,9 @@ export async function captureExport(config=loadConfig()){
   try{
     const before=await identity(config);
     const run=apiRunner(config);
-    const parsed=parseRsc(await readTemporaryExport(run,before.version,"codex-audit-"+randomUUID().replaceAll("-",""),run));
+    const ftpPort = process.env.MIKROTIK_EXPORT_LEGACY_FTP_PORT?.trim();
+    const downloadLegacy: DownloadExport | undefined = ftpPort ? (filename, size) => legacyFtpDownload(config, Number(ftpPort), filename, size) : undefined;
+    const parsed=parseRsc(await readTemporaryExport(run,before.version,"codex-audit-"+randomUUID().replaceAll("-",""),run,downloadLegacy));
     const after=await identity(config);
     if(!same(before,after)||!parsed.version||versionCore(parsed.version)!==versionCore(before.version))throw new Error("Router identity/version changed or export header is unverified");
     return {parsed,router:after};

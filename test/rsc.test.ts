@@ -59,6 +59,38 @@ test("legacy API verifies inline size and removes file on read failure",async()=
  const newer=mockExport(body,true);
  await assert.rejects(readTemporaryExport(newer.run,"7.25",base),/API export\/read failed/);assert.equal(newer.exists(),false);
 });
+
+test("legacy fallback transfers only the exact temporary file with matching byte size", async () => {
+  const body = header + "/ip dns set allow-remote-requests=yes\n# konfigurasi é\n";
+  const expected = Buffer.from(body);
+  const legacy = mockExport(body, true);
+  let downloads = 0;
+  const download = async (file: string, size: number) => {
+    downloads++;
+    assert.equal(file, name);
+    assert.equal(size, expected.length);
+    assert.equal(legacy.exists(), true);
+    return expected;
+  };
+  assert.equal(await readTemporaryExport(legacy.run, "6.49.24", base, legacy.run, download), body);
+  assert.equal(downloads, 1);
+  assert.equal(legacy.exists(), false);
+
+  const inline = mockExport(body);
+  assert.equal(await readTemporaryExport(inline.run, "6.49.24", base, inline.run, download), body);
+  assert.equal(downloads, 1);
+
+  for (const wrong of [expected.subarray(0, -1), Buffer.concat([expected, Buffer.from("x")])]) {
+    const short = mockExport(body, true);
+    await assert.rejects(readTemporaryExport(short.run, "6.49.24", base, short.run, async () => wrong), /byte size/);
+    assert.equal(short.exists(), false);
+  }
+  const interrupted = mockExport(body, true);
+  await assert.rejects(readTemporaryExport(interrupted.run, "6.49.24", base, interrupted.run, async () => {
+    throw new Error("private downloader diagnostics");
+  }), /^Error: API export\/read failed; verify RouterOS version, policy and connectivity$/);
+  assert.equal(interrupted.exists(), false);
+});
 test("cleanup failure reports only generated filename and blocks export",async()=>{
  const m=mockExport(header+"/ip dns set allow-remote-requests=yes\n");
  await assert.rejects(readTemporaryExport(m.run,"7.25",base,async(command,options)=>{if(command==="/file/remove")throw new Error("secret");return m.run(command,options);}),/cleanup unverified/);
