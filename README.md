@@ -2,6 +2,8 @@
 
 MCP server lokal agar Codex CLI dapat membaca status dan, jika diaktifkan secara eksplisit, mengubah konfigurasi MikroTik. Koneksi memakai protokol RouterOS API native sehingga satu implementasi bekerja di RouterOS 6 dan 7.
 
+Untuk Codex CLI di repo ini, gunakan [skill codex-mikrotik](.agents/skills/codex-mikrotik/SKILL.md) untuk memilih panduan pengukuran, audit A–Z, otomatisasi, perubahan router atau pengembangan. Panduan runtime MCP dan Telegram tetap berada di [network-engineer.ts](src/network-engineer.ts).
+
 Fitur utama:
 
 - RouterOS API port 8728 dan API SSL port 8729
